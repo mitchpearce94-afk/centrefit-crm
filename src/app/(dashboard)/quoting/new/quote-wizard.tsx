@@ -32,6 +32,7 @@ import {
   lintQuote,
   blockingFindings,
   findingKey,
+  planCountDiffs,
   expandKits,
 } from "@/lib/quote-engine";
 import type { DeviceTypeRow, KitComponent, TemplateSupply, KitAnswers, LintFinding, KitDiagnostic, QuoteSubcontract } from "@/lib/quote-engine";
@@ -68,6 +69,8 @@ interface PlanFile {
   customer_id: string | null;
   job_id?: string | null;
   created_at: string;
+  updated_at?: string | null;
+  revision?: string | null;
 }
 
 interface QuoteProduct {
@@ -1246,10 +1249,38 @@ export function QuoteWizard({
     return [...codes].filter((c) => (deviceCounts[c] || 0) !== (countBaseline[c] || 0)).sort();
   }, [deviceCounts, countBaseline]);
 
-  function applyDeviceChanges(codes: string[]) {
+  // The plan this quote was built from. Its counts are the source of truth;
+  // the quote's copy only changes when the plan is (re)selected or reloaded
+  // here, so a plan saved after the quote drifts (Diggers Rest, 4 Nov 2026:
+  // Veyla Protect camera on the plan, nothing on the quote).
+  const linkedPlan = useMemo(() => (quoteMode === "plan" && selectedPlanId ? plans.find((p) => p.id === selectedPlanId) ?? null : null), [quoteMode, selectedPlanId, plans]);
+  const planDrift = useMemo(() => planCountDiffs(linkedPlan?.device_counts, deviceCounts, deviceTypes), [linkedPlan, deviceCounts, deviceTypes]);
+
+  /** Take the plan's counts as they are now. On a saved quote each changed
+   *  device nets only its own difference onto the BOM (same as Apply). */
+  function reloadFromPlan() {
+    if (!linkedPlan) return;
+    const planCounts: DeviceCounts = { ...(linkedPlan.device_counts ?? {}) };
+    const next: DeviceCounts = {};
+    for (const code of new Set([...Object.keys(deviceCounts), ...Object.keys(planCounts)])) next[code] = planCounts[code] || 0;
+    const changed = Object.keys(next).filter((c) => (next[c] || 0) !== (deviceCounts[c] || 0)).sort();
+    if (changed.length === 0) { toast("Counts already match the plan"); return; }
+    setDeviceCounts(next);
+    if (isEditing && bomItems.length > 0) {
+      const toApply = changed.filter((c) => (next[c] || 0) !== (countBaseline[c] || 0));
+      if (toApply.length) applyDeviceChanges(toApply, next);
+      else { setBomGenerated(true); toast("Counts reloaded from the plan"); }
+    } else {
+      setBomGenerated(false);
+      const legend = changed.map((c) => deviceTypes.find((d) => d.code === c)?.legend ?? c).slice(0, 4).join(", ");
+      toast(`Counts reloaded from the plan — ${changed.length} changed (${legend}${changed.length > 4 ? ", …" : ""}). BOM regenerates on the next step.`);
+    }
+  }
+
+  function applyDeviceChanges(codes: string[], counts: DeviceCounts = deviceCounts) {
     if (codes.length === 0) return;
     const target: DeviceCounts = { ...countBaseline };
-    for (const c of codes) target[c] = deviceCounts[c] || 0;
+    for (const c of codes) target[c] = counts[c] || 0;
 
     const sum = (items: BOMItem[]) => {
       const m = new Map<string, { qty: number; line: BOMItem }>();
@@ -1563,8 +1594,9 @@ export function QuoteWizard({
       elecDoingRoughIn, elecDoingFitOff, isInterstate, electricianCost, labourTimingCodes: labourTimings.map((t) => t.code),
       unansweredKitQuestions: kitQuestions.map((q) => ({ component: q.component, product: q.product })),
       diagnostics: bomDiagnostics, quoteMode,
+      planDeviceCounts: linkedPlan?.device_counts ?? null,
     });
-  }, [bomItems, manualBomItems, deviceCounts, siteInfo, products, deviceTypes, allRules, templateId, kitComponents, templateSupply, elecDoingRoughIn, elecDoingFitOff, isInterstate, electricianCost, labourTimings, kitQuestions, bomDiagnostics, quoteMode]);
+  }, [bomItems, manualBomItems, deviceCounts, siteInfo, products, deviceTypes, allRules, templateId, kitComponents, templateSupply, elecDoingRoughIn, elecDoingFitOff, isInterstate, electricianCost, labourTimings, kitQuestions, bomDiagnostics, quoteMode, linkedPlan]);
   const lintBlocking = useMemo(() => blockingFindings(lintFindings, lintOverrides), [lintFindings, lintOverrides]);
 
   async function handleSave() {
@@ -2342,12 +2374,25 @@ export function QuoteWizard({
                           : "From the plan. Edit here and the BOM regenerates on the next step."}
                       </p>
                     </div>
-                    {isEditing && changedDeviceCodes.length > 1 && (
-                      <button type="button" onClick={() => applyDeviceChanges(changedDeviceCodes)} className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors">
-                        Apply all ({changedDeviceCodes.length})
-                      </button>
-                    )}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {linkedPlan && planDrift.length > 0 && (
+                        <button type="button" onClick={reloadFromPlan} title={planDrift.map((d) => `${d.legend}: plan ${d.plan}, quote ${d.quote}`).join("\n")} className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20 transition-colors">
+                        Reload counts from plan ({planDrift.length} differ)
+                        </button>
+                      )}
+                      {isEditing && changedDeviceCodes.length > 1 && (
+                        <button type="button" onClick={() => applyDeviceChanges(changedDeviceCodes)} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors">
+                          Apply all ({changedDeviceCodes.length})
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {linkedPlan && planDrift.length > 0 && (
+                    <div className="border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-[11px] text-amber-200/90">
+                      Plan {linkedPlan.revision ? `Rev ${linkedPlan.revision} ` : ""}{linkedPlan.updated_at ? `saved ${new Date(linkedPlan.updated_at).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} ` : ""}differs from this quote:{" "}
+                      {planDrift.slice(0, 6).map((d) => `${d.legend} plan ${d.plan} / quote ${d.quote}`).join(" · ")}{planDrift.length > 6 ? ` · +${planDrift.length - 6} more` : ""}
+                    </div>
+                  )}
                   <div className="divide-y divide-border">
                     {countRows.length === 0 && (
                       <p className="px-4 py-3 text-xs text-muted-foreground">No device counts on this quote yet.</p>
@@ -3501,7 +3546,7 @@ export function QuoteWizard({
       {/* STEP 6: SUMMARY */}
       {step === 5 && summary && (
         <div className="space-y-6">
-          <LintPanel findings={lintFindings} overrides={lintOverrides} onOverride={(k, v) => setLintOverrides((o) => ({ ...o, [k]: v }))} />
+          <LintPanel findings={lintFindings} overrides={lintOverrides} onOverride={(k, v) => setLintOverrides((o) => ({ ...o, [k]: v }))} onReloadPlan={linkedPlan ? () => { reloadFromPlan(); setStep(1); } : undefined} />
           {/* Quote type / mode badges */}
           <div className="flex items-center gap-2">
             <span className={`rounded-full px-3 py-1 text-xs font-medium ${quoteType === "progress" ? "bg-primary/10 text-primary" : "bg-muted text-foreground"}`}>
@@ -3830,7 +3875,7 @@ function KitQuestions({ questions, onAnswer }: { questions: { component: KitComp
   );
 }
 
-function LintPanel({ findings, overrides, onOverride }: { findings: LintFinding[]; overrides: Record<string, string>; onOverride: (key: string, reason: string) => void }) {
+function LintPanel({ findings, overrides, onOverride, onReloadPlan }: { findings: LintFinding[]; overrides: Record<string, string>; onOverride: (key: string, reason: string) => void; onReloadPlan?: () => void }) {
   const errors = findings.filter((f) => f.severity === "error");
   const warns = findings.filter((f) => f.severity === "warn");
   if (!findings.length) {
@@ -3849,6 +3894,11 @@ function LintPanel({ findings, overrides, onOverride }: { findings: LintFinding[
               return (
                 <div key={k} className="rounded-md border border-border bg-card p-2">
                   <div className="flex items-start justify-between gap-2 text-sm"><span>{f.message}</span><span className="text-[10px] uppercase tracking-wide text-muted-foreground">{f.code}</span></div>
+                  {f.fix?.kind === "reload_plan" && onReloadPlan && (
+                    <button type="button" onClick={onReloadPlan} className="mt-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 transition-colors">
+                      Reload counts from plan
+                    </button>
+                  )}
                   <input value={reason} onChange={(e) => onOverride(k, e.target.value)} placeholder="Override reason (leave blank to keep it blocking)" className={`mt-1 w-full rounded-md border px-2 py-1 text-xs ${reason.trim() ? "border-emerald-500/40 bg-emerald-500/5" : "border-border bg-background"}`} />
                 </div>
               );

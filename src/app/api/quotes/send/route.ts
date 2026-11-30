@@ -11,6 +11,7 @@ import { FROM_QUOTES, REPLY_TO_SALES } from "@/lib/emails/from-addresses";
 import { logDocumentActivity } from "@/lib/activity/log";
 import { newResponseToken } from "@/lib/quotes/tender";
 import crypto from "crypto";
+import { planCountDriftFinding } from "@/lib/quote-engine/lint";
 
 function formatAud(n: number): string {
   return n.toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -82,8 +83,19 @@ export async function POST(req: NextRequest) {
 
   // Quoting v2 D5: the completeness check blocks send unless every error was
   // overridden with a reason in the wizard (kept on the quote for the audit).
-  const lintFindings = (quote.lint_findings ?? []) as { code: string; severity: string; message: string }[];
+  const lintFindings = [...((quote.lint_findings ?? []) as { code: string; severity: string; message: string }[])];
   const lintOverrides = (quote.lint_overrides ?? {}) as Record<string, string>;
+  // Plan drift is re-checked LIVE against the plan row: the stored findings
+  // were computed when the quote was saved, and a plan saved after that is
+  // exactly the case that bit Diggers Rest (4 Nov 2026).
+  if (quote.quote_mode !== "manual") {
+    const [{ data: plan }, { data: dts }] = await Promise.all([
+      supabase.from("plan_files").select("device_counts").eq("quote_id", quoteId).maybeSingle(),
+      supabase.from("quote_device_types").select("code, legend"),
+    ]);
+    const drift = plan ? planCountDriftFinding(plan.device_counts as Record<string, number>, quote.device_counts as Record<string, number>, dts ?? []) : null;
+    if (drift && !lintFindings.some((f) => f.code === drift.code && f.message === drift.message)) lintFindings.push(drift);
+  }
   const blocking = lintFindings.filter((f) => f.severity === "error" && !(lintOverrides[`${f.code}|${f.message}`] ?? "").trim());
   if (blocking.length) {
     return NextResponse.json({ error: `Quote check failed — fix or override in the wizard: ${blocking.map((b) => b.message).join(" · ")}` }, { status: 409 });

@@ -9,7 +9,7 @@ import { parseSlots } from './kits'
 import type { DeviceTypeRow, KitComponent, KitDiagnostic, TemplateSupply } from './kits'
 
 export type LintSeverity = 'error' | 'warn'
-export type LintFix = { kind: 'add_product'; product_id: string; qty: number } | { kind: 'site_field'; field: string } | { kind: 'answer_kit'; component_id: string }
+export type LintFix = { kind: 'add_product'; product_id: string; qty: number } | { kind: 'site_field'; field: string } | { kind: 'answer_kit'; component_id: string } | { kind: 'reload_plan' }
 export interface LintFinding {
   code: string
   severity: LintSeverity
@@ -37,6 +37,50 @@ export interface LintInput {
   unansweredKitQuestions?: { component: KitComponent; product: Product }[]
   diagnostics?: KitDiagnostic[]
   quoteMode: 'plan' | 'manual'
+  /**
+   * The linked plan's current device counts (plan_files.device_counts). The
+   * quote keeps its own copy, taken when the plan was selected; saving the
+   * plan later never flows back (Diggers Rest, 4 Nov 2026: a Veyla Protect
+   * camera added to the plan 25 min before the quote was rebuilt and sent
+   * never made it onto the quote). Any difference is a blocking finding.
+   */
+  planDeviceCounts?: Record<string, number> | null
+}
+
+/** One plan-vs-quote difference, legend-resolved for the message. */
+export interface PlanCountDiff { code: string; legend: string; plan: number; quote: number }
+
+export function planCountDiffs(planCounts: Record<string, number> | null | undefined, quoteCounts: Record<string, number> | null | undefined, deviceTypes: Pick<DeviceTypeRow, 'code' | 'legend'>[] = []): PlanCountDiff[] {
+  if (!planCounts) return []
+  const legend = new Map(deviceTypes.map((d) => [d.code, d.legend]))
+  const q = quoteCounts ?? {}
+  const codes = new Set([...Object.keys(planCounts), ...Object.keys(q)])
+  const out: PlanCountDiff[] = []
+  for (const code of [...codes].sort()) {
+    const plan = Number(planCounts[code] ?? 0) || 0
+    const quote = Number(q[code] ?? 0) || 0
+    if (plan !== quote) out.push({ code, legend: legend.get(code) ?? code, plan, quote })
+  }
+  return out
+}
+
+/**
+ * The `plan_count_drift` finding (or null when the quote matches its plan).
+ * Shared by the wizard lint, the send route (live re-check against the plan
+ * row, since a plan saved after the quote leaves the stored findings stale)
+ * and the quote page banner, so the override key is identical everywhere.
+ */
+export function planCountDriftFinding(planCounts: Record<string, number> | null | undefined, quoteCounts: Record<string, number> | null | undefined, deviceTypes: Pick<DeviceTypeRow, 'code' | 'legend'>[] = []): LintFinding | null {
+  const diffs = planCountDiffs(planCounts, quoteCounts, deviceTypes)
+  if (!diffs.length) return null
+  const shown = diffs.slice(0, 6).map((d) => `${d.legend} plan ${d.plan} / quote ${d.quote}`).join(', ')
+  const more = diffs.length > 6 ? ` +${diffs.length - 6} more` : ''
+  return {
+    code: 'plan_count_drift',
+    severity: 'error',
+    message: `The plan has moved since these counts were taken — ${diffs.length} device type${diffs.length === 1 ? '' : 's'} differ: ${shown}${more}. Reload counts from the plan, or say why the quote is right`,
+    fix: { kind: 'reload_plan' },
+  }
 }
 
 const roleOf = (p: Product | undefined) => p?.scope_role ?? null
@@ -158,6 +202,12 @@ export function lintQuote(input: LintInput): LintFinding[] {
   if (input.labourTimingCodes?.length) {
     const known = new Set(input.labourTimingCodes)
     for (const { p } of withProduct) if (p?.labour_code && p.labour_code !== 'none' && !known.has(p.labour_code)) f.push({ code: 'labour_code_unknown', severity: 'warn', message: `${p.name}: labour code "${p.labour_code}" has no timing — no fit-off labour will be charged`, product_id: p.id })
+  }
+
+  // Plan drift — the linked plan's counts vs the copy on this quote
+  if (input.quoteMode === 'plan' && input.planDeviceCounts) {
+    const drift = planCountDriftFinding(input.planDeviceCounts, input.deviceCounts as Record<string, number>, input.deviceTypes)
+    if (drift) f.push(drift)
   }
 
   // Kits

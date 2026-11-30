@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { withLiveSite } from "@/lib/quotes/live-site";
 import Link from "next/link";
 import { DEVICE_TYPES } from "@/lib/quote-engine";
+import { planCountDiffs } from "@/lib/quote-engine/lint";
 import { QuoteActions } from "./quote-actions";
 import { QuoteInvoices } from "./quote-invoices";
 import { QuoteBuilders } from "./quote-builders";
@@ -28,7 +29,7 @@ export default async function QuoteDetailPage({
   const { id } = await params;
   const supabase = await createClient();
 
-  const [quoteResult, lineItemsResult, extrasResult, jobsResult, invoicesResult, productsResult, scopeRolesResult] = await Promise.all([
+  const [quoteResult, lineItemsResult, extrasResult, jobsResult, invoicesResult, productsResult, scopeRolesResult, linkedPlanResult, deviceTypesResult] = await Promise.all([
     supabase.from("quotes").select("*, customer:customers(id, name, customer_contacts(*)), template:quote_rule_templates(id, name, slug)").eq("id", id).single(),
     supabase
       .from("quote_line_items")
@@ -40,6 +41,8 @@ export default async function QuoteDetailPage({
     supabase.from("invoices").select("*").eq("quote_id", id).order("created_at", { ascending: true }),
     supabase.from("quote_products").select("id, scope_role, name, sku"),
     supabase.from("quote_scope_roles").select("slug, description"),
+    supabase.from("plan_files").select("id, name, revision, updated_at, device_counts").eq("quote_id", id).maybeSingle(),
+    supabase.from("quote_device_types").select("code, legend"),
   ]);
   const roleDescriptions: Record<string, string> = {};
   for (const r of scopeRolesResult.data ?? []) {
@@ -95,6 +98,15 @@ export default async function QuoteDetailPage({
   // Device count summary
   const deviceCounts = (quote.device_counts || {}) as Record<string, number>;
   const activeDevices = Object.entries(deviceCounts).filter(([, v]) => v > 0);
+
+  // Plan drift — the linked plan's counts vs the copy on this quote. The
+  // quote never follows the plan on its own (Diggers Rest, 4 Nov 2026: Veyla
+  // Protect camera on the plan, nothing on the quote, sent and accepted).
+  const linkedPlan = linkedPlanResult.data as { id: string; name: string; revision: string | null; updated_at: string | null; device_counts: Record<string, number> | null } | null;
+  const planDrift = quote.quote_mode !== "manual" && linkedPlan ? planCountDiffs(linkedPlan.device_counts, deviceCounts, deviceTypesResult.data ?? []) : [];
+  const driftOverridden = !!((quote.lint_overrides ?? {}) as Record<string, string>)[
+    Object.keys((quote.lint_overrides ?? {}) as Record<string, string>).find((k) => k.startsWith("plan_count_drift|")) ?? ""
+  ];
 
   return (
     <div>
@@ -245,6 +257,37 @@ export default async function QuoteDetailPage({
           <div><p className="text-[10px] text-muted-foreground uppercase">{pricing.subcontract.label}{pricing.subcontract.contractor ? ` — ${pricing.subcontract.contractor}` : ""} (ex GST)</p><p className="font-mono font-semibold mt-0.5">${fmt(pricing.subcontract.sell)}</p></div>
           <div><p className="text-[10px] text-muted-foreground uppercase">Their cost</p><p className="font-mono mt-0.5">${fmt(pricing.subcontract.cost)}</p></div>
           <div><p className="text-[10px] text-muted-foreground uppercase">Margin on their scope</p><p className="font-mono text-emerald-400 mt-0.5">${fmt(pricing.subcontract.sell - pricing.subcontract.cost)}{pricing.subcontract.marginPercent != null ? ` (${pricing.subcontract.marginPercent}%)` : ""}</p></div>
+        </div>
+      )}
+
+      {/* Plan moved after the quote's counts were taken */}
+      {planDrift.length > 0 && (
+        <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-amber-500">
+              Plan {linkedPlan?.revision ? `Rev ${linkedPlan.revision} ` : ""}differs from this quote — {planDrift.length} device type{planDrift.length === 1 ? "" : "s"}
+            </p>
+            {linkedPlan?.updated_at && (
+              <p className="text-[11px] text-muted-foreground">Plan saved {new Date(linkedPlan.updated_at).toLocaleString("en-AU", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}</p>
+            )}
+          </div>
+          <ul className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
+            {planDrift.map((d) => (
+              <li key={d.code} className="flex items-baseline justify-between gap-3">
+                <span className="truncate">{d.legend}</span>
+                <span className="font-mono text-xs tabular-nums whitespace-nowrap">plan <strong>{d.plan}</strong> · quote <strong>{d.quote}</strong></span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            {driftOverridden
+              ? "Overridden with a reason in the wizard."
+              : quote.status === "draft"
+                ? "Open the editor and use “Reload counts from plan” on the Rules step, or override with a reason on the Summary step."
+                : quote.status === "accepted"
+                  ? "This quote is accepted — anything the plan added since needs a variation. Duplicate the quote and reload counts from the plan to price it."
+                  : "Revert to Draft (or Duplicate), reload counts from the plan, then resend."}
+          </p>
         </div>
       )}
 

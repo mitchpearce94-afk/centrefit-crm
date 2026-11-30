@@ -96,6 +96,6 @@ export type {
 // Quoting v2 (2026-09-23): kits, device types as data, lint
 export { expandKits, mergeKitLines, applyTemplateSupply, hddPack, evalKitFormula } from './kits'
 export type { KitComponent, DeviceTypeRow, TemplateSupply, KitAnswers, KitDiagnostic } from './kits'
-export { lintQuote, blockingFindings, findingKey } from './lint'
+export { lintQuote, blockingFindings, findingKey, planCountDriftFinding, planCountDiffs } from './lint'
 export type { LintFinding, LintInput, LintSeverity } from './lint'
 export type { BOMv2Options } from './bom-engine'
