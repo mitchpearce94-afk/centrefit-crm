@@ -9,6 +9,7 @@ import { EditStartDateButton } from "./edit-start-date-button";
 import { AuthoriseXeroButton } from "./authorise-xero-button";
 import { RetryActivationButton } from "./retry-activation-button";
 import { ResendSignupButton } from "./resend-signup-button";
+import { AttachMandateButton } from "./attach-mandate-button";
 import { ChaseNotes } from "./chase-notes";
 import { accountCodeLabel } from "@/lib/xero/account-codes";
 import { getAuthedClient } from "@/lib/xero/client";
@@ -49,8 +50,8 @@ export default async function RecurringPlanDetailPage({ params }: { params: Prom
         activation_error, activation_attempts, last_activation_attempt_at,
         remandate_billing_request_id, remandate_signup_url, remandate_requested_at, remandate_completed_at,
         created_at, notes, mandate_chase_notes,
-        customers(id, name),
-        customer_sites(id, name, address, suburb, state, postcode, customer_id),
+        customers(id, name, billing_email),
+        customer_sites(id, name, address, suburb, state, postcode, customer_id, billing_email),
         recurring_plan_items(id, service_id, service_name, description, price_inc_gst, frequency, account_code, quantity)
       `)
       .eq("id", id)
@@ -135,6 +136,19 @@ export default async function RecurringPlanDetailPage({ params }: { params: Prom
               planId={plan.id}
               customerName={customer?.name ?? "customer"}
               catalogue={(catalogue ?? []) as never}
+            />
+          )}
+          {(plan.status === "pending_mandate" || plan.status === "draft" || plan.status === "failed") && !plan.gc_mandate_id && (
+            <AttachMandateButton
+              planId={plan.id}
+              siteName={site?.name ?? customer?.name ?? "this site"}
+              monthlyTotal={monthly}
+              yearlyTotal={yearly}
+              defaultEmail={
+                (site as { billing_email?: string | null } | null)?.billing_email
+                ?? (customer as { billing_email?: string | null } | null)?.billing_email
+                ?? ""
+              }
             />
           )}
           {plan.status !== "cancelled" && !isImported && (
@@ -388,7 +402,7 @@ export default async function RecurringPlanDetailPage({ params }: { params: Prom
           </table>
           {isImported && (
             <p className="mt-3 text-[11px] text-muted-foreground">
-              Legacy subscriptions imported from GoCardless — these keep charging exactly as before. The Services list above is the CRM's read of what they cover.
+              Legacy subscriptions imported from GoCardless — these keep charging exactly as before. The Services list above is the CRM&apos;s read of what they cover.
             </p>
           )}
         </div>

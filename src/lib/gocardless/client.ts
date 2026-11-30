@@ -464,6 +464,43 @@ export async function createSubscription(
   return res.subscriptions;
 }
 
+// ─── One-off payments ────────────────────────────────────────────────────────
+//
+// A single debit against a mandate outside any subscription — used for the
+// pro-rata stub when a plan joins an existing mandate part-way through a
+// billing period (docs/recurring-shared-mandate-CONTEXT.md D4).
+
+export interface GcPaymentInput {
+  amount: number; // integer cents
+  currency: string; // "AUD"
+  /** Debit date, YYYY-MM-DD. Must not precede the mandate's next_possible_charge_date. */
+  charge_date?: string;
+  /** Shows on the customer's bank statement / GC emails. Max 100 chars. */
+  description?: string;
+  metadata?: Record<string, string>;
+  links: { mandate: string };
+}
+
+export interface GcPayment {
+  id: string;
+  status: string;
+  amount: number;
+  currency: string;
+  charge_date: string;
+  description?: string | null;
+  metadata?: Record<string, string>;
+  links: { mandate: string; subscription?: string };
+}
+
+export async function createPayment(input: GcPaymentInput, idempotencyKey?: string): Promise<GcPayment> {
+  const res = await gcFetch<{ payments: GcPayment }>("/payments", {
+    method: "POST",
+    body: { payments: input },
+    idempotencyKey,
+  });
+  return res.payments;
+}
+
 export async function getSubscription(subscriptionId: string): Promise<GcSubscription> {
   const res = await gcFetch<{ subscriptions: GcSubscription }>(`/subscriptions/${subscriptionId}`);
   return res.subscriptions;

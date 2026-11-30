@@ -38,12 +38,64 @@ interface MandateOption {
   created_at: string;
   bank_name: string | null;
   account_last4: string | null;
+  account_holder_name?: string | null;
+  /** scope=all only — where the CRM already uses this mandate. */
+  customer_name?: string | null;
+  site_name?: string | null;
+  plan_id?: string | null;
 }
 
 export async function GET(req: NextRequest) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+
+  // scope=all: every mandate already charging an active/paused CRM plan,
+  // labelled with the customer + site it came from, straight from the DB (no
+  // GoCardless calls — ~80 mandates). This is how a multi-club owner's one
+  // mandate (signed under club A's plan) is found when setting up club B,
+  // whose plan sits on a different customer row. The picker verifies the
+  // chosen one via POST, which adds bank + account holder.
+  if (req.nextUrl.searchParams.get("scope") === "all") {
+    const { data: rows, error } = await supabase
+      .from("recurring_plans")
+      .select("id, gc_mandate_id, gc_customer_id, status, created_at, customers(name), customer_sites(name)")
+      .not("gc_mandate_id", "is", null)
+      .in("status", ["active", "paused"])
+      .order("created_at", { ascending: false });
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    const seen = new Map<string, MandateOption>();
+    for (const r of rows ?? []) {
+      const mandateId = r.gc_mandate_id as string;
+      const customer = Array.isArray(r.customers) ? r.customers[0] : r.customers;
+      const site = Array.isArray(r.customer_sites) ? r.customer_sites[0] : r.customer_sites;
+      const existing = seen.get(mandateId);
+      if (existing) {
+        // Several plans on one mandate — list every site on the label.
+        if (site?.name && existing.site_name && !existing.site_name.includes(site.name)) {
+          existing.site_name = `${existing.site_name}, ${site.name}`;
+        }
+        continue;
+      }
+      seen.set(mandateId, {
+        mandate_id: mandateId,
+        gc_customer_id: (r.gc_customer_id as string | null) ?? "",
+        scheme: "becs",
+        status: `crm ${r.status}`,
+        reference: null,
+        created_at: (r.created_at as string) ?? "",
+        bank_name: null,
+        account_last4: null,
+        customer_name: customer?.name ?? null,
+        site_name: site?.name ?? null,
+        plan_id: r.id as string,
+      });
+    }
+    const mandates = Array.from(seen.values()).sort((a, b) =>
+      `${a.customer_name ?? ""} ${a.site_name ?? ""}`.localeCompare(`${b.customer_name ?? ""} ${b.site_name ?? ""}`),
+    );
+    return NextResponse.json({ mandates });
+  }
 
   const customerId = req.nextUrl.searchParams.get("customer_id");
   if (!customerId) {
@@ -135,10 +187,12 @@ export async function POST(req: NextRequest) {
     const m = await getMandate(body.mandateId);
     let bankName: string | null = null;
     let last4: string | null = null;
+    let holder: string | null = null;
     try {
       const ba = await getCustomerBankAccount(m.links.customer_bank_account);
       bankName = ba.bank_name;
       last4 = ba.account_number_ending;
+      holder = ba.account_holder_name ?? null;
     } catch {
       // ignore
     }
@@ -152,6 +206,7 @@ export async function POST(req: NextRequest) {
         created_at: m.created_at,
         bank_name: bankName,
         account_last4: last4,
+        account_holder_name: holder,
       } satisfies MandateOption,
     });
   } catch (e) {

@@ -587,6 +587,9 @@ interface MandateOption {
   created_at: string;
   bank_name: string | null;
   account_last4: string | null;
+  account_holder_name?: string | null;
+  customer_name?: string | null;
+  site_name?: string | null;
 }
 
 /**
@@ -619,11 +622,15 @@ function MandateSourcePicker({
   const [showPaste, setShowPaste] = useState(false);
   const [pasteInput, setPasteInput] = useState("");
   const [pasteBusy, setPasteBusy] = useState(false);
+  // Multi-club owners (Bravofit) sign ONE mandate under club A's customer row;
+  // club B is a different customer, so the per-customer lookup finds nothing.
+  const [allCustomers, setAllCustomers] = useState(false);
+  const loadKey = allCustomers ? "all" : customerId;
 
   useEffect(() => {
-    if (mode !== "existing" || loadedFor === customerId) return;
+    if (mode !== "existing" || loadedFor === loadKey) return;
     setLoading(true);
-    fetch(`/api/gc/mandates?customer_id=${encodeURIComponent(customerId)}`)
+    fetch(allCustomers ? "/api/gc/mandates?scope=all" : `/api/gc/mandates?customer_id=${encodeURIComponent(customerId)}`)
       .then((r) => r.json().then((j) => ({ ok: r.ok, json: j })))
       .then(({ ok, json }) => {
         if (!ok) {
@@ -631,11 +638,11 @@ function MandateSourcePicker({
           return;
         }
         setMandates(json.mandates as MandateOption[]);
-        setLoadedFor(customerId);
+        setLoadedFor(loadKey);
       })
       .catch((e) => toast(e instanceof Error ? e.message : "Network error", "error"))
       .finally(() => setLoading(false));
-  }, [mode, loadedFor, customerId, toast]);
+  }, [mode, loadedFor, loadKey, customerId, allCustomers, toast]);
 
   // Reset mandate selection if mode flips away from "existing".
   useEffect(() => {
@@ -704,7 +711,16 @@ function MandateSourcePicker({
             <p className="text-xs text-muted-foreground italic">Fetching mandates from GoCardless…</p>
           ) : (
             <>
-              {mandates.length === 0 && loadedFor === customerId ? (
+              <label className="flex items-center gap-2 text-[11px] text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allCustomers}
+                  onChange={(e) => { setAllCustomers(e.target.checked); onMandateIdChange(""); }}
+                  className="h-3.5 w-3.5 rounded border-border"
+                />
+                Show every customer&apos;s mandate (multi-club owners sign one mandate under one club)
+              </label>
+              {mandates.length === 0 && loadedFor === loadKey ? (
                 <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs text-amber-300 space-y-1">
                   <p className="font-medium">No mandates auto-detected for this owner.</p>
                   <p className="text-amber-300/80 leading-relaxed">
@@ -728,13 +744,11 @@ function MandateSourcePicker({
                     <option value="">Pick…</option>
                     {mandates.map((m) => (
                       <option key={m.mandate_id} value={m.mandate_id}>
+                        {m.customer_name ? `${m.customer_name}${m.site_name ? ` — ${m.site_name}` : ""} · ` : ""}
                         {m.mandate_id}
-                        {" — "}
-                        {m.bank_name ?? "Bank unknown"}
-                        {m.account_last4 ? ` ••${m.account_last4}` : ""}
+                        {m.bank_name ? ` — ${m.bank_name}${m.account_last4 ? ` ••${m.account_last4}` : ""}` : ""}
                         {" · "}
                         {m.status}
-                        {m.scheme ? ` (${m.scheme})` : ""}
                       </option>
                     ))}
                   </select>

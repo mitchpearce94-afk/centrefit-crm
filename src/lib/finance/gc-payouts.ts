@@ -184,6 +184,22 @@ const daysBetween = (a: string, b: string) => Math.abs((new Date(a).getTime() - 
 
 interface Resolved { contactId: string | null; contactName: string | null; siteId: string | null; planId: string | null; how: string }
 
+function pickPlanForDescription(planIds: string[], description: string | null, ctx: MatchContext): string | null {
+  if (planIds.length <= 1) return planIds[0] ?? null;
+  const desc = description ? normName(description) : "";
+  if (desc) {
+    let best: { id: string; len: number } | null = null;
+    for (const id of planIds) {
+      const plan = ctx.plans.get(id);
+      const site = plan?.site_id ? ctx.sites.get(plan.site_id) : undefined;
+      const name = site?.name ? normName(site.name) : "";
+      if (name && desc.startsWith(name) && (!best || name.length > best.len)) best = { id, len: name.length };
+    }
+    if (best) return best.id;
+  }
+  return planIds[0];
+}
+
 function resolveContact(item: ItemRow, ctx: MatchContext): Resolved {
   // 1. Mitchell's decision (D5)
   const link = item.gc_customer_id ? ctx.gcLinks.get(item.gc_customer_id) : undefined;
@@ -192,8 +208,11 @@ function resolveContact(item: ItemRow, ctx: MatchContext): Resolved {
   }
   // 2. CRM plan → site/customer stored ids
   let planId = item.gc_subscription_id ? ctx.subToPlan.get(item.gc_subscription_id) ?? null : null;
-  if (!planId && item.gc_customer_id) planId = (ctx.plansByGcCustomer.get(item.gc_customer_id) ?? [])[0] ?? null;
-  if (!planId && item.gc_mandate_id) planId = (ctx.plansByMandate.get(item.gc_mandate_id) ?? [])[0] ?? null;
+  // Shared mandate / GC customer (one Bravofit mandate, several clubs): the
+  // subscription name and the pro-rata description both lead with the site
+  // name, so prefer the plan whose site the description names over "first".
+  if (!planId && item.gc_customer_id) planId = pickPlanForDescription(ctx.plansByGcCustomer.get(item.gc_customer_id) ?? [], item.description, ctx);
+  if (!planId && item.gc_mandate_id) planId = pickPlanForDescription(ctx.plansByMandate.get(item.gc_mandate_id) ?? [], item.description, ctx);
   const plan = planId ? ctx.plans.get(planId) : undefined;
   const site = plan?.site_id ? ctx.sites.get(plan.site_id) : undefined;
   const customer = plan?.customer_id ? ctx.customers.get(plan.customer_id) : undefined;

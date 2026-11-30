@@ -44,7 +44,7 @@ async function gcList<T>(resource: string, params: Record<string, string>): Prom
 
 export interface GcPayout { id: string; amount: number; deducted_fees: number; currency: string; arrival_date: string; created_at: string; status: string; reference?: string | null; payout_type?: string }
 export interface GcPayoutItem { type: string; amount: string; links?: { payment?: string; refund?: string } }
-export interface GcPayment { id: string; amount: number; currency: string; charge_date: string; status: string; description?: string | null; reference?: string | null; links?: { subscription?: string; mandate?: string; payout?: string } }
+export interface GcPayment { id: string; amount: number; currency: string; charge_date: string; status: string; description?: string | null; reference?: string | null; metadata?: Record<string, string>; links?: { subscription?: string; mandate?: string; payout?: string } }
 export interface GcMandate { id: string; status: string; links?: { customer?: string; customer_bank_account?: string } }
 export interface GcCustomer { id: string; email?: string | null; company_name?: string | null; given_name?: string | null; family_name?: string | null; metadata?: Record<string, string> }
 
