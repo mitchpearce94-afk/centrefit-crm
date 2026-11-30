@@ -75,6 +75,9 @@ export function NewRecurringPlanWizard({
     return [{ site: seed, items: seedItems }];
   });
   const [firstInvoiceDate, setFirstInvoiceDate] = useState<string>("");
+  // Day the service actually started. Earlier than the first invoice → the
+  // gap is pro-rata'd onto a one-off invoice when the plan activates.
+  const [serviceStartDate, setServiceStartDate] = useState<string>("");
   // Independent first-charge date for the yearly cadence (e.g. a MyAlarm
   // yearly sub migrated in mid-cycle bills on a different date than monthly).
   const [yearlyFirstInvoiceDate, setYearlyFirstInvoiceDate] = useState<string>("");
@@ -180,6 +183,7 @@ export function NewRecurringPlanWizard({
           customerId: owner.id,
           firstInvoiceDate: firstInvoiceDate || null,
           yearlyFirstInvoiceDate: yearlyFirstInvoiceDate || null,
+          serviceStartDate: serviceStartDate || null,
           sites: drafts.map((d) => ({
             siteId: d.site.id,
             items: Array.from(d.items.entries()).map(([serviceId, quantity]) => ({
@@ -328,6 +332,19 @@ export function NewRecurringPlanWizard({
               />
               <span className="mt-1 block text-[11px] text-muted-foreground">
                 Leave blank to bill from the day the customer&apos;s mandate is verified. Pick a future date for sites that haven&apos;t opened yet (e.g. a gym launching in 3 months).
+              </span>
+            </label>
+            <label className="mt-3 block border-t border-border pt-3">
+              <span className="text-xs font-medium text-muted-foreground">Service started (optional)</span>
+              <input
+                type="date"
+                value={serviceStartDate}
+                max={firstInvoiceDate || undefined}
+                onChange={(e) => setServiceStartDate(e.target.value)}
+                className="mt-1 w-full rounded-md border border-border bg-input px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <span className="mt-1 block text-[11px] text-muted-foreground">
+                The day monitoring actually began (usually the final install invoice). If it&apos;s before the first billing date, the gap is pro-rata&apos;d by calendar month onto a one-off invoice when the plan activates — so a plan signed late still bills from when it should have.
               </span>
             </label>
             {totals.yearly > 0 && (

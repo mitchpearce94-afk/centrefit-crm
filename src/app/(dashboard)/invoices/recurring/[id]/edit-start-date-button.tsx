@@ -15,10 +15,14 @@ import { brisbaneDateISO } from "@/lib/dates";
 export function EditStartDateButton({
   planId,
   currentDate,
+  field = "first_invoice_date",
 }: {
   planId: string;
   currentDate: string | null;
+  /** Which date this control edits: the billing start, or the day the service actually began. */
+  field?: "first_invoice_date" | "service_start_date";
 }) {
+  const isServiceStart = field === "service_start_date";
   const router = useRouter();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
@@ -33,7 +37,7 @@ export function EditStartDateButton({
       const res = await fetch(`/api/recurring-plans/${planId}/start-date`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ firstInvoiceDate: date || null }),
+        body: JSON.stringify(isServiceStart ? { serviceStartDate: date || null } : { firstInvoiceDate: date || null }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -41,7 +45,11 @@ export function EditStartDateButton({
         setSubmitting(false);
         return;
       }
-      toast(date ? "Start date updated" : "Start date cleared — will bill from mandate verification");
+      toast(
+        isServiceStart
+          ? (date ? "Service start saved — the gap to the first invoice will be pro-rata'd" : "Service start cleared — no pro-rata")
+          : (date ? "Start date updated" : "Start date cleared — will bill from mandate verification"),
+      );
       setOpen(false);
       setSubmitting(false);
       router.refresh();
@@ -64,15 +72,17 @@ export function EditStartDateButton({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-lg border border-border bg-card p-5 shadow-2xl space-y-4">
             <div>
-              <h3 className="text-base font-semibold">Change billing start date</h3>
+              <h3 className="text-base font-semibold">{isServiceStart ? "When did the service start?" : "Change billing start date"}</h3>
               <p className="text-xs text-muted-foreground mt-1">
-                The first auto-generated invoice will fire on this date once the customer&apos;s mandate is verified. Leave blank to bill immediately on verification.
+                {isServiceStart
+                  ? "The day monitoring actually began (usually the final install invoice). If it's before the first billing date, the gap is pro-rata'd onto a one-off invoice when the plan activates."
+                  : "The first auto-generated invoice will fire on this date once the customer's mandate is verified. Leave blank to bill immediately on verification."}
               </p>
             </div>
             <input
               type="date"
               value={date}
-              min={today}
+              min={isServiceStart ? undefined : today}
               onChange={(e) => setDate(e.target.value)}
               className="w-full rounded-md border border-border bg-input px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />

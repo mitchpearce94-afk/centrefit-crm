@@ -9,6 +9,7 @@ import {
 import { aliasEmail } from "@/lib/recurring/alias";
 import { sendMandateSignupEmail, type MandateLink } from "@/lib/emails/recurring-mandate-signup";
 import { activatePlan } from "@/lib/recurring/activate-plan";
+import { raiseProRataStubForPlan } from "@/lib/recurring/attach-mandate";
 import { createServiceRoleClient } from "@/lib/supabase/service";
 
 /**
@@ -56,6 +57,13 @@ export interface CreateRecurringPlansInput {
   firstInvoiceDate: string | null;
   /** Optional independent first-charge date for the yearly cadence. */
   yearlyFirstInvoiceDate?: string | null;
+  /**
+   * Day the service actually started (YYYY-MM-DD). When it precedes the first
+   * invoice date, activation raises a one-off pro-rata invoice + debit for the
+   * gap (docs/recurring-shared-mandate-CONTEXT.md D4) — via the webhook when
+   * the customer signs, or immediately on the existing-mandate path.
+   */
+  serviceStartDate?: string | null;
   /** staff.id — null when called from the public website endpoint. */
   createdByStaffId: string | null;
   /** App URL used in the GC redirect (e.g. https://crm.centrefit.com.au). */
@@ -111,7 +119,7 @@ export async function createRecurringPlansForSites(
 ): Promise<CreateRecurringPlansResult> {
   const {
     supabase, customer, customerSitesById, primary, servicesById,
-    sites, firstInvoiceDate, yearlyFirstInvoiceDate = null, createdByStaffId, appUrl, sendEmail = true,
+    sites, firstInvoiceDate, yearlyFirstInvoiceDate = null, serviceStartDate = null, createdByStaffId, appUrl, sendEmail = true,
     existingMandateId, asDraft = false,
   } = input;
 
@@ -144,6 +152,7 @@ export async function createRecurringPlansForSites(
         created_by: createdByStaffId,
         first_invoice_date: firstInvoiceDate,
         yearly_first_invoice_date: yearlyFirstInvoiceDate,
+        service_start_date: serviceStartDate,
       })
       .select("id")
       .single();
@@ -196,6 +205,16 @@ export async function createRecurringPlansForSites(
           .update({ status: "failed", notes: `Activation failed: ${actResult.reason}` })
           .eq("id", plan.id);
         throw new Error(`Failed to activate plan for ${siteLabel}: ${actResult.reason}`);
+      }
+
+      // Service already running → pro-rata the gap to the first invoice now.
+      if (serviceStartDate && firstInvoiceDate && serviceStartDate < firstInvoiceDate) {
+        try {
+          const stub = await raiseProRataStubForPlan(sr, plan.id);
+          for (const w of stub.warnings) console.error(`[create-plan] pro-rata warning for ${plan.id}: ${w}`);
+        } catch (err) {
+          console.error(`[create-plan] pro-rata stub threw for ${plan.id}:`, err);
+        }
       }
 
       created.push({ planId: plan.id, siteLabel, signupUrl: "", alias: "" });

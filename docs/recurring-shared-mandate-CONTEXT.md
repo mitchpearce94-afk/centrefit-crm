@@ -38,6 +38,13 @@ the same problem with ONE mandate per billing account (docs/group-billing-CONTEX
   + one-off GoCardless payment for Xero's exact total, charged on the billing
   day (floored to the mandate's `next_possible_charge_date`), metadata
   `plan_id / kind=prorata / invoice`. Idempotent per plan (`prorata-<planId>`).
+- **D4b — "Service started" lives on the plan, not just the attach modal (Mitchell, 30 Nov
+  11:20: "can we have a start from date so that if we add it later… it invoices from that
+  start date to capture the pro-rata").** `service_start_date` is set in the wizard, editable
+  on a pending/draft plan page, and used by EVERY activation path: the attach modal, the
+  wizard's existing-mandate branch, and the GoCardless `billing_request.fulfilled` webhook
+  (`raiseProRataStubForPlan`). Rule: service start = the day the final (PP2) install
+  invoice was sent.
 - **D5 — Nothing is emailed by the attach.** The staffer sends the pro-rata
   invoice from the result step (reuses `/api/invoices/[id]/send`, prefilled
   with the site/customer billing email). Xero RIs are AUTHORISED + auto-send
@@ -70,6 +77,18 @@ the same problem with ONE mandate per billing account (docs/group-billing-CONTEX
   billing day and the service start, preview the pro-rata, confirm; result
   step offers to email the pro-rata invoice.
 - Wizard "Use existing mandate" gained a "show every customer's mandates" toggle.
+
+## Bravofit rollout (30 Nov 2026)
+- Maroochydore plan `9e0ef0da` created as DRAFT (same four services as Bankstown,
+  first invoice 25 Dec 2026, service start 20 Nov 2026) with ONE GoCardless signup
+  labelled **Bravo Fit Services Pty Ltd** (BR `BRQ01M8MZXP0N2PR4Y3DFMWCR9RGN`, alias
+  surabi.bista+bravo-fit-services@…, link expires 7 Dec 2026 — re-mint by script, not the
+  CRM "Send" button, which emails the generic signup). Email drafted in Mitchell's Outlook
+  (d231) for him to send. When Surabi signs: webhook activates Maroochydore + raises its
+  pro-rata; then Attach existing mandate on Tuggeranong (from 2 Aug), Armstrong Creek
+  (30 Sep), Fountain Gate (12 Oct) with billing day 25 Dec.
+- The Veyla Bravofit mandate is Bravo Fit Services, CBA 082-057 ••2872; Bankstown's
+  Centrefit mandate is Bravo Fit Bankstown Pty Ltd, NAB ••93 — different accounts.
 
 ## Not in scope
 - Consolidated group invoice / single debit per group (D2).

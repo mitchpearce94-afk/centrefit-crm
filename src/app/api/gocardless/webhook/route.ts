@@ -4,6 +4,7 @@ import { verifyGoCardlessSignature } from "@/lib/gocardless/webhook-verify";
 import { getMandate, getBillingRequest } from "@/lib/gocardless/client";
 import { markDdTargetsLiveForPlan } from "@/lib/recurring/dd-migration";
 import { activatePlan } from "@/lib/recurring/activate-plan";
+import { raiseProRataStubForPlan } from "@/lib/recurring/attach-mandate";
 import { completeRemandate } from "@/lib/recurring/remandate";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
 
@@ -207,6 +208,28 @@ async function handleBillingRequestEvent(
           await markDdTargetsLiveForPlan(supabase, plan.id);
         } catch (err) {
           console.error(`[gc-webhook] dd-migration flag failed for plan ${plan.id}:`, err);
+        }
+        // Service already running before the first regular invoice (the plan
+        // carries service_start_date — docs/recurring-shared-mandate-CONTEXT.md
+        // D4): one-off pro-rata invoice + debit on the billing day.
+        try {
+          const stub = await raiseProRataStubForPlan(supabase, plan.id);
+          for (const w of stub.warnings) console.error(`[gc-webhook] pro-rata stub warning for plan ${plan.id}: ${w}`);
+          if (stub.stub) {
+            await enqueueNotification({
+              supabase,
+              typeCode: "recurring_plan.signup_completed",
+              refType: "recurring_plan",
+              refId: plan.id,
+              audience: { allActive: true },
+              title: `Pro-rata invoice ${stub.stub.invoiceNumber ?? ""} raised — email it to the customer`,
+              body: `$${stub.stub.total.toFixed(2)} for ${stub.stub.from} to ${stub.stub.to}, debit ${stub.stub.chargeDate ?? "not scheduled"}. Not emailed yet — send it from the invoice page.`,
+              href: `/invoices/${stub.stub.invoiceId}`,
+              ctaLabel: "Open invoice",
+            });
+          }
+        } catch (err) {
+          console.error(`[gc-webhook] pro-rata stub threw for plan ${plan.id}:`, err);
         }
       }
     } catch (err) {

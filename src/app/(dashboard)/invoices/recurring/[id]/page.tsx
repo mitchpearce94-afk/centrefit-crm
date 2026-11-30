@@ -45,7 +45,7 @@ export default async function RecurringPlanDetailPage({ params }: { params: Prom
     supabase
       .from("recurring_plans")
       .select(`
-        id, status, source, next_invoice_date, first_invoice_date, alias_email, signup_link_url, signup_emailed_at,
+        id, status, source, next_invoice_date, first_invoice_date, service_start_date, prorata_invoice_id, alias_email, signup_link_url, signup_emailed_at,
         gc_customer_id, gc_mandate_id, xero_repeating_invoice_id, xero_contact_id,
         activation_error, activation_attempts, last_activation_attempt_at,
         remandate_billing_request_id, remandate_signup_url, remandate_requested_at, remandate_completed_at,
@@ -278,6 +278,20 @@ export default async function RecurringPlanDetailPage({ params }: { params: Prom
               : <span className="text-muted-foreground">When mandate verifies</span>}
             {(plan.status === "pending_mandate" || plan.status === "draft") && (
               <EditStartDateButton planId={plan.id} currentDate={plan.first_invoice_date ?? null} />
+            )}
+          </dd>
+          <dt className="text-muted-foreground">Service started</dt>
+          <dd className="font-mono flex items-center gap-2">
+            {(plan as { service_start_date?: string | null }).service_start_date
+              ? new Date((plan as { service_start_date?: string | null }).service_start_date as string).toLocaleDateString("en-AU")
+              : <span className="text-muted-foreground">—</span>}
+            {(plan.status === "pending_mandate" || plan.status === "draft") && (
+              <EditStartDateButton planId={plan.id} currentDate={(plan as { service_start_date?: string | null }).service_start_date ?? null} field="service_start_date" />
+            )}
+            {(plan as { prorata_invoice_id?: string | null }).prorata_invoice_id && (
+              <Link href={`/invoices/${(plan as { prorata_invoice_id?: string | null }).prorata_invoice_id}`} className="text-[11px] text-primary hover:underline">
+                pro-rata invoice
+              </Link>
             )}
           </dd>
           <dt className="text-muted-foreground">Mandate signup emailed</dt>

@@ -193,7 +193,7 @@ async function attachInner(svc: ServiceClient, planId: string, input: AttachMand
   };
 }
 
-interface StubInput {
+export interface StubInput {
   from: string;
   to: string;
   firstInvoiceDate: string;
@@ -212,7 +212,7 @@ interface StubInput {
  * The GC payment uses Xero's computed total so the debit always equals the
  * invoice to the cent.
  */
-async function raiseProRataStub(
+export async function raiseProRataStub(
   svc: ServiceClient,
   planId: string,
   s: StubInput,
@@ -359,4 +359,43 @@ async function raiseProRataStub(
     },
     warnings,
   };
+}
+
+/**
+ * Webhook path: the customer signed a NEW mandate on a plan that carries a
+ * `service_start_date` (set in the wizard / on the plan page, e.g. the Bravofit
+ * group link of 30 Nov 2026). Same stub as the attach path, driven from the
+ * plan row. No-op when there is nothing to pro-rata or it is already done.
+ */
+export async function raiseProRataStubForPlan(
+  svc: ServiceClient,
+  planId: string,
+): Promise<{ stub: ProRataStub | null; warnings: string[] }> {
+  const { data: plan } = await svc
+    .from("recurring_plans")
+    .select("id, customer_id, site_id, gc_mandate_id, first_invoice_date, service_start_date, prorata_invoice_id, customer_sites(name)")
+    .eq("id", planId)
+    .maybeSingle();
+  if (!plan || !plan.gc_mandate_id || !plan.service_start_date || !plan.first_invoice_date || plan.prorata_invoice_id) {
+    return { stub: null, warnings: [] };
+  }
+  if (plan.service_start_date >= plan.first_invoice_date) return { stub: null, warnings: [] };
+  let floor: string | null = null;
+  try {
+    floor = (await getMandate(plan.gc_mandate_id)).next_possible_charge_date ?? null;
+  } catch {
+    /* GC rejects an impossible date; surfaced as a warning by createPayment */
+  }
+  const site = Array.isArray(plan.customer_sites) ? plan.customer_sites[0] : plan.customer_sites;
+  return raiseProRataStub(svc, planId, {
+    from: plan.service_start_date,
+    to: addDaysISO(plan.first_invoice_date, -1),
+    firstInvoiceDate: plan.first_invoice_date,
+    mandateId: plan.gc_mandate_id,
+    mandateFloor: floor,
+    staffId: null,
+    siteName: site?.name ?? null,
+    customerId: plan.customer_id,
+    siteId: plan.site_id,
+  });
 }

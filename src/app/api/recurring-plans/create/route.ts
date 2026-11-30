@@ -22,6 +22,8 @@ export async function POST(req: NextRequest) {
     customerId?: string;
     firstInvoiceDate?: string | null;
     yearlyFirstInvoiceDate?: string | null;
+    /** Day the service actually started; before firstInvoiceDate → pro-rata stub on activation. */
+    serviceStartDate?: string | null;
     sites?: Array<{ siteId?: string | null; items?: Array<{ serviceId: string; quantity?: number }> }>;
     existingMandateId?: string | null;
     saveAsDraft?: boolean;
@@ -71,6 +73,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "yearlyFirstInvoiceDate cannot be in the past" }, { status: 400 });
     }
     yearlyFirstInvoiceDate = body.yearlyFirstInvoiceDate;
+  }
+
+  let serviceStartDate: string | null = null;
+  if (body.serviceStartDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(body.serviceStartDate)) {
+      return NextResponse.json({ error: "serviceStartDate must be YYYY-MM-DD" }, { status: 400 });
+    }
+    if (firstInvoiceDate && body.serviceStartDate > firstInvoiceDate) {
+      return NextResponse.json({ error: "serviceStartDate cannot be after firstInvoiceDate" }, { status: 400 });
+    }
+    serviceStartDate = body.serviceStartDate;
   }
 
   const supabase = await createClient();
@@ -140,6 +153,7 @@ export async function POST(req: NextRequest) {
       })),
       firstInvoiceDate,
       yearlyFirstInvoiceDate,
+      serviceStartDate,
       createdByStaffId: staff?.id ?? null,
       appUrl,
       sendEmail: !body.existingMandateId && !body.saveAsDraft,
