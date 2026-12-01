@@ -22,6 +22,9 @@ for (const a of args) if (a.startsWith('--keep=')) for (const kv of a.slice(7).s
 // --counts=code=qty,code=qty — override device counts before regenerating (e.g. cameras added on a plan revision)
 const countOverrides = new Map<string, number>()
 for (const a of args) if (a.startsWith('--counts=')) for (const kv of a.slice(9).split(',')) { const [k, v] = kv.split('='); if (k) countOverrides.set(k.trim(), Number(v)) }
+// --add=SKU=qty,SKU=qty — hand-added product lines (by SKU) appended after the engine, like a wizard "Add product" (2 Dec 2026: WiiM for a 2nd speaker zone)
+const adds = new Map<string, number>()
+for (const a of args) if (a.startsWith('--add=')) for (const kv of a.slice(6).split(',')) { const [k, v] = kv.split('='); if (k) adds.set(k.trim(), Number(v) || 1) }
 // --price=70000 — negotiated total ex GST (pricing_snapshot.override); --price=0 clears; omitted = keep whatever the quote has
 const priceArg = args.find((a) => a.startsWith('--price='))
 const [ref, envArg] = args.filter((a) => !a.startsWith('--'))
@@ -99,6 +102,16 @@ for (const [sku, qty] of keep) {
   else bom[idx] = { ...bom[idx], quantity: qty, notes: [bom[idx].notes, 'qty set by hand'].filter(Boolean).join(' · ') }
 }
 
+for (const [sku, qty] of adds) {
+  const p = products.find((x) => x.sku === sku)
+  if (!p) { console.log(`  add: no active product with sku ${sku} — ignored`); continue }
+  const existing = bom.find((b) => b.product_id === p.id)
+  if (existing) { existing.quantity += qty; existing.notes = [existing.notes, `+${qty} added by hand`].filter(Boolean).join(' · '); continue }
+  const cost = Number(p.cost_price) || 0, markup = Number(p.markup) || 0
+  bom.push({ product_id: p.id, device_type_code: null, device_type_legend: null, category: p.category, product_name: p.name, sku: p.sku, supplier: p.supplier,
+    quantity: qty, cost_price: cost, markup, sell_price: Number(p.sell_price) || Math.round(cost * (1 + markup) * 100) / 100, auto_added: false, rule_description: null, notes: 'added by hand' } as BOMItem)
+}
+
 // ── Labour (as the wizard feeds it) ──
 const pById = new Map(products.map((p) => [p.id, p]))
 const fitOff = new Map<string, number>()
@@ -159,7 +172,12 @@ const labour = recalcLabour(merged)
 
 // ── Pricing ──
 const priceOverrideExGST = priceArg ? Number(priceArg.slice(8)) || 0 : Number(quote.pricing_snapshot?.override?.exGST) || 0
-const opts = { discountPercent: Number(quote.discount_percent) || 0, electricianCost: Number(quote.electrician_cost) || 0, isInterstate: !!quote.is_interstate, priceOverrideExGST }
+const opts = {
+  discountPercent: Number(quote.discount_percent) || 0, electricianCost: Number(quote.electrician_cost) || 0,
+  electricianSplit: { roughIn: Number(quote.electrician_rough_in_cost) || 0, fitOff: Number(quote.electrician_fit_off_cost) || 0 },
+  isInterstate: !!quote.is_interstate, elecDoingRoughIn: elec.elecDoingRoughIn, elecDoingFitOff: elec.elecDoingFitOff,
+  priceOverrideExGST, subcontract: quote.subcontract ?? null,
+}
 const summary = calculateQuoteSummary(bom, labour, extras, opts)
 const oldSplit = quote.pricing_snapshot?.split
 const total = Math.round(summary.totalExGST * 100) / 100
