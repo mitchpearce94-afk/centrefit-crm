@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { LoadPlanButton } from './load-plan-button';
 import { StateFolder } from './state-folder';
 import { PlanRowActions } from './plan-row-actions';
+import { LocalPlansPanel } from './local-plans-panel';
 
 const AU_STATES = ['QLD', 'NSW', 'VIC', 'SA', 'WA', 'TAS', 'NT', 'ACT'];
 
@@ -67,6 +68,9 @@ export default async function PlansPage() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-foreground">Plans</h1>
       </div>
+
+      {/* Copies on this device — offline list / pending uploads */}
+      <LocalPlansPanel />
 
       {/* Quick actions */}
       <div className="bg-card border border-border rounded-lg p-6 mb-6">

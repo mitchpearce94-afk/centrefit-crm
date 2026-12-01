@@ -11,7 +11,7 @@ export default async function EditPlanPage({ params }: { params: Promise<{ id: s
   // job visible in the picker even though it's "already linked").
   const { data: plan } = await supabase
     .from('plan_files')
-    .select('id, cfp_url, job_id')
+    .select('id, cfp_url, job_id, updated_at')
     .eq('id', id)
     .single();
 
@@ -51,7 +51,7 @@ export default async function EditPlanPage({ params }: { params: Promise<{ id: s
   );
 
   return (
-    <PlanLoader planId={plan.id} cfpUrl={plan.cfp_url}>
+    <PlanLoader planId={plan.id} cfpUrl={plan.cfp_url} cloudUpdatedAt={plan.updated_at}>
       <PlanEditor jobs={jobs} />
     </PlanLoader>
   );

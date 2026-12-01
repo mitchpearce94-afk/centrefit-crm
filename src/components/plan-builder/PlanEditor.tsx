@@ -7,6 +7,7 @@ import PropertiesPanel from '@/components/plan-builder/sidebar/PropertiesPanel';
 import Toolbar, { type JobOption } from '@/components/plan-builder/toolbar/Toolbar';
 import TitleBlock from '@/components/plan-builder/TitleBlock';
 import { usePlanStore } from '@/store/planStore';
+import { startAutosave } from '@/lib/plan-builder/autosave';
 
 const PlanCanvas = dynamic(() => import('@/components/plan-builder/canvas/PlanCanvas'), {
   ssr: false,
@@ -21,6 +22,10 @@ export default function PlanEditor({ jobs = [], baseDocId = null }: { jobs?: Job
   const isDirty = usePlanStore(s => s.isDirty);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [pendingPopState, setPendingPopState] = useState(false);
+
+  // Autosave to this device every few seconds while dirty — survives a
+  // reload, a crash and a lost connection (see lib/plan-builder/autosave.ts).
+  useEffect(() => startAutosave(), []);
 
   // Browser tab close / refresh (can only use native dialog here)
   useEffect(() => {

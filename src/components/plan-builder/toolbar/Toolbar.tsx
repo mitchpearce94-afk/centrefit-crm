@@ -1,12 +1,15 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { usePlanStore } from '@/store/planStore';
 import { createClient } from '@/lib/supabase/client';
 import { getPdfPages, renderPdfToImage, renderPdfPageWithElements, PdfPageInfo } from '@/lib/plan-builder/pdfUtils';
 import { generateQuoteExport } from '@/lib/plan-builder/quoteExport';
 import { exportToPdf } from '@/lib/plan-builder/exportUtils';
 import { supportsFilePicker, pickSaveFile, writeToHandle, downloadBlob, type SaveFileHandle } from '@/lib/plan-builder/fileSave';
+import { saveLocalNow } from '@/lib/plan-builder/autosave';
+import { getLocalPlan, markCloudSaved } from '@/lib/plan-builder/offline-store';
+import { useOnline, isOffline, isNetworkError } from '@/lib/use-online';
 import PageSelector from '@/components/plan-builder/PageSelector';
 import CompletePlanModal from '@/components/plan-builder/CompletePlanModal';
 
@@ -205,6 +208,51 @@ export default function Toolbar({ jobs = [], baseDocId = null }: { jobs?: JobOpt
   // Track which step of the save the user is on so the button can show
   // "Saving…" → "Generating PDF…" instead of just hanging on "Saving…".
   const [savingPhase, setSavingPhase] = useState<"idle" | "uploading" | "rendering">("idle");
+  const online = useOnline();
+  // Set when a save had to stay on this device; cleared by the next cloud save.
+  const [savedOffline, setSavedOffline] = useState(false);
+  const autoUploadRef = useRef(false);
+
+  /**
+   * Offline save: the plan goes to IndexedDB flagged pending, and the next
+   * time this tab is online it uploads itself (effect below). Also the
+   * landing for a cloud save that died on the network mid-flight.
+   */
+  const saveOffline = async (why: 'offline' | 'network'): Promise<void> => {
+    try {
+      await saveLocalNow(true);
+      setSavedOffline(true);
+      alert(
+        (why === 'offline'
+          ? 'No connection — the plan is saved on this device.'
+          : 'The connection dropped during the save — the plan is saved on this device.') +
+        '\n\nIt will upload to the CRM on its own when you are back online (leave this tab open, or open the plan again from Plans → "saved on this device").'
+      );
+    } catch (err) {
+      console.error('[Plan Builder] offline save failed:', err);
+      alert('No connection, and saving on this device failed too — do NOT close this tab. Use Load/Save .cfp to keep a file copy.');
+    }
+  };
+
+  // Back online with a pending local copy of THIS plan → upload it now.
+  useEffect(() => {
+    if (!online || autoUploadRef.current) return;
+    const planId = usePlanStore.getState().planFileId;
+    if (!planId) return;
+    let cancelled = false;
+    (async () => {
+      const local = await getLocalPlan(planId);
+      if (cancelled || !local?.pendingCloud) return;
+      autoUploadRef.current = true;
+      try {
+        await saveToCloud();
+      } finally {
+        autoUploadRef.current = false;
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
 
   /**
    * Save everything to Supabase: .cfp + plan_files row + freshly-rendered PDF.
@@ -213,29 +261,28 @@ export default function Toolbar({ jobs = [], baseDocId = null }: { jobs?: JobOpt
    */
   const saveToCloud = async (): Promise<Blob | null> => {
     const store = usePlanStore.getState();
+    if (isOffline()) {
+      await saveOffline('offline');
+      return null;
+    }
     setSaving(true);
     setSavingPhase("uploading");
     let pdfBlob: Blob | null = null;
     try {
       const supabase = createClient();
-      const { data: { user } } = await supabase.auth.getUser();
+      let user: { id: string } | null = null;
+      try {
+        user = (await supabase.auth.getUser()).data.user;
+      } catch (err) {
+        if (isNetworkError(err)) { await saveOffline('network'); return null; }
+        throw err;
+      }
       const tb = store.titleBlock;
 
-      // Build .cfp JSON
-      const syncedFloors = store.floors.map(f =>
-        f.id === store.activeFloorId
-          ? { ...f, backgroundImage: store.backgroundImage, backgroundWidth: store.backgroundWidth, backgroundHeight: store.backgroundHeight, backgroundOffsetX: store.backgroundOffsetX, backgroundOffsetY: store.backgroundOffsetY, backgroundScale: store.backgroundScale, backgroundLocked: store.backgroundLocked, pdfFileName: store.pdfFileName, devices: store.devices, commsRackId: store.commsRackId, whitewashRects: store.whitewashRects }
-          : f
-      );
+      // Build .cfp JSON — the one serializer shared with autosave and Save .cfp
       const planId = store.planFileId || crypto.randomUUID();
-      const cfpData = JSON.stringify({
-        version: 2, floors: syncedFloors, activeFloorId: store.activeFloorId,
-        titleBlock: tb, clientLogo: store.clientLogo, revisions: store.revisions,
-        deviceScale: store.deviceScale,
-        linkedJobId: store.linkedJobId, linkedJobNumber: store.linkedJobNumber,
-        planFileId: planId,
-        customDevices: store.customDevices,
-      });
+      if (!store.planFileId) usePlanStore.setState({ planFileId: planId });
+      const cfpData = store.serializeProject();
 
       const planName = [tb.client, tb.projectName, tb.revision].filter(Boolean).join(' - ') || 'Untitled Plan';
       const exportData = generateQuoteExport();
@@ -267,7 +314,14 @@ export default function Toolbar({ jobs = [], baseDocId = null }: { jobs?: JobOpt
       console.log(`[Plan Builder] Saving to cloud: planFileId=${store.planFileId}, using=${planId}`);
       const cfpBlob = new Blob([cfpData], { type: 'application/json' });
       const cfpPath = `plans/${planId}.cfp`;
-      const cfpUpload = await supabase.storage.from('plan-files').upload(cfpPath, cfpBlob, { upsert: true });
+      let cfpUpload: Awaited<ReturnType<ReturnType<typeof supabase.storage.from>['upload']>>;
+      try {
+        cfpUpload = await supabase.storage.from('plan-files').upload(cfpPath, cfpBlob, { upsert: true });
+      } catch (err) {
+        if (isNetworkError(err)) { await saveOffline('network'); return null; }
+        throw err;
+      }
+      if (cfpUpload.error && isNetworkError(cfpUpload.error)) { await saveOffline('network'); return null; }
       if (cfpUpload.error) {
         // Skip the row upsert too — metadata pointing at a missing or stale
         // .cfp is worse than no update at all.
@@ -329,6 +383,9 @@ export default function Toolbar({ jobs = [], baseDocId = null }: { jobs?: JobOpt
       }
 
       usePlanStore.setState({ planFileId: planId });
+      // The bytes are in the cloud — the local copy is now just a cache.
+      void markCloudSaved(planId, cfpData);
+      setSavedOffline(false);
 
       // Sync the on-site install checklist (fire-and-forget — the save must
       // not block on it, and a failure only delays the checklist refresh).
@@ -362,7 +419,8 @@ export default function Toolbar({ jobs = [], baseDocId = null }: { jobs?: JobOpt
       // Early returns above skip this, so the finally block owns the state
       // reset — without it a thrown save left the button stuck on "Saving…".
       console.error('Cloud save error:', err);
-      alert('Failed to save plan to cloud: ' + (err instanceof Error ? err.message : String(err)));
+      if (isNetworkError(err)) await saveOffline('network');
+      else alert('Failed to save plan to cloud: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setSaving(false);
       setSavingPhase("idle");
@@ -558,10 +616,11 @@ export default function Toolbar({ jobs = [], baseDocId = null }: { jobs?: JobOpt
       </div>
 
       <div className="flex items-center gap-1 pr-3 border-r border-gray-700">
-        <button className="px-2.5 py-1.5 bg-gray-700 hover:bg-gray-600 text-gray-300 text-xs rounded disabled:opacity-50" onClick={handleSavePlan} disabled={saving} title="Saves to the CRM AND lets you save the .cfq quote file to a folder you choose (e.g. OneDrive)">
+        <button className={`px-2.5 py-1.5 text-xs rounded disabled:opacity-50 ${online ? 'bg-gray-700 hover:bg-gray-600 text-gray-300' : 'bg-amber-700 hover:bg-amber-600 text-white'}`} onClick={handleSavePlan} disabled={saving}
+          title={online ? "Saves to the CRM AND lets you save the .cfq quote file to a folder you choose (e.g. OneDrive)" : "No connection — saves on this device and uploads itself when you're back online"}>
           {saving
             ? (savingPhase === 'rendering' ? 'Generating PDF…' : 'Saving…')
-            : 'Save Plan'}
+            : online ? 'Save Plan' : 'Save (offline)'}
         </button>
         <input ref={projectInputRef} type="file" accept=".cfp,.json" className="hidden" onChange={handleProjectLoad} />
         <button className="px-2.5 py-1.5 bg-gray-700 hover:bg-gray-600 text-gray-300 text-xs rounded"
@@ -601,6 +660,14 @@ export default function Toolbar({ jobs = [], baseDocId = null }: { jobs?: JobOpt
         <button className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs rounded font-medium transition-colors"
           onClick={handleCompletePlan}>Complete Plan</button>
       </div>
+
+      {(!online || savedOffline) && (
+        <span className={`ml-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${online ? 'bg-amber-500/15 text-amber-300' : 'bg-red-500/15 text-red-300'}`}
+          title={online ? 'A save is waiting on this device and will upload shortly' : 'Working offline — changes autosave to this device every few seconds'}>
+          <span className={`h-1.5 w-1.5 rounded-full ${online ? 'bg-amber-400' : 'bg-red-400'}`} />
+          {online ? 'Uploading saved changes…' : 'Offline — autosaving here'}
+        </span>
+      )}
 
       <div className="ml-auto flex items-center gap-2 text-xs">
         <div className="flex items-center gap-1 pr-2 border-r border-gray-700">

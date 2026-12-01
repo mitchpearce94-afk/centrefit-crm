@@ -129,6 +129,8 @@ interface PlanState {
   markClean: () => void;
   saveProject: () => void;
   loadProject: (data: string) => void;
+  /** The .cfp JSON for the current project — one serializer for cloud save, local save and autosave. */
+  serializeProject: () => string;
   clearProject: () => void;
 }
 
@@ -853,14 +855,14 @@ export const usePlanStore = create<PlanState>((set, get) => ({
 
   markClean: () => set({ isDirty: false }),
 
-  saveProject: () => {
+  serializeProject: () => {
     const state = get();
     const syncedFloors = state.floors.map(f =>
       f.id === state.activeFloorId
         ? { ...f, backgroundImage: state.backgroundImage, backgroundWidth: state.backgroundWidth, backgroundHeight: state.backgroundHeight, backgroundOffsetX: state.backgroundOffsetX, backgroundOffsetY: state.backgroundOffsetY, backgroundScale: state.backgroundScale, backgroundLocked: state.backgroundLocked, pdfFileName: state.pdfFileName, devices: state.devices, commsRackId: state.commsRackId, whitewashRects: state.whitewashRects, callouts: state.callouts }
         : f
     );
-    const data = JSON.stringify({
+    return JSON.stringify({
       version: 2,
       floors: syncedFloors,
       activeFloorId: state.activeFloorId,
@@ -873,6 +875,11 @@ export const usePlanStore = create<PlanState>((set, get) => ({
       planFileId: state.planFileId,
       customDevices: state.customDevices,
     });
+  },
+
+  saveProject: () => {
+    const state = get();
+    const data = get().serializeProject();
     const blob = new Blob([data], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

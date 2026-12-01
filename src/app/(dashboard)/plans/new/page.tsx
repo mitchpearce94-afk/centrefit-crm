@@ -1,8 +1,9 @@
 import { createClient } from '@/lib/supabase/server';
 import PlanEditor from '@/components/plan-builder/PlanEditor';
 import { PlanStoreInit } from './plan-store-init';
+import { LocalPlanInit } from './local-plan-init';
 
-export default async function NewPlanPage({ searchParams }: { searchParams: Promise<{ fresh?: string; baseDoc?: string }> }) {
+export default async function NewPlanPage({ searchParams }: { searchParams: Promise<{ fresh?: string; baseDoc?: string; local?: string }> }) {
   const params = await searchParams;
   const baseDocId = params.baseDoc ?? null;
   const supabase = await createClient();
@@ -41,6 +42,13 @@ export default async function NewPlanPage({ searchParams }: { searchParams: Prom
 
   // A base document implies a fresh start too — never drop a site plan on
   // top of whatever project is lingering in the store.
+  if (params.local) {
+    return (
+      <LocalPlanInit localId={params.local}>
+        <PlanEditor jobs={jobs} />
+      </LocalPlanInit>
+    );
+  }
   return params.fresh || baseDocId ? (
     <PlanStoreInit>
       <PlanEditor jobs={jobs} baseDocId={baseDocId} />
