@@ -104,6 +104,9 @@ export function StatusTransition({
             toast(`PP2 invoice generated: ${data.created[0].xeroInvoiceNumber ?? "draft"}`);
           } else if (data?.errors?.length) {
             toast(`PP2 auto-create failed: ${data.errors[0].message}`, "error");
+          } else if (data?.skipped?.length) {
+            const why = data.skipped.find((s: { reason: string }) => s.reason !== "PP2 already exists")?.reason;
+            if (why) toast(`PP2 not generated: ${why}`, "error");
           }
         } catch (err: unknown) {
           toast(err instanceof Error ? err.message : "PP2 auto-create failed", "error");

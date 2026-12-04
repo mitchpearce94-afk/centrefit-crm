@@ -18,6 +18,21 @@ export interface AutoPP2Result {
  * Safe to call multiple times — duplicates are blocked by the existing PP2
  * lookup before any Xero call is made.
  */
+/** Leave a system note on the job when PP2 did not generate, so a silent
+ * skip is visible on the job page instead of only in the API response. */
+async function noteSkips(supabase: SupabaseClient, jobId: string, result: AutoPP2Result) {
+  const lines = [
+    ...result.skipped.filter((s) => s.reason !== "PP2 already exists").map((s) => s.reason),
+    ...result.errors.map((e) => `PP2 error: ${e.message}`),
+  ];
+  if (lines.length === 0) return;
+  await supabase.from("job_notes").insert({
+    job_id: jobId,
+    content: `PP2 not generated — ${lines.join("; ")}`,
+    type: "system",
+  });
+}
+
 export async function tryCreatePP2ForJob(
   supabase: SupabaseClient,
   jobId: string,
@@ -37,13 +52,37 @@ export async function tryCreatePP2ForJob(
     return result;
   }
 
-  const { data: quotes } = await supabase
+  // Every progress quote on the job. "Accepted" is the normal gate, but a
+  // quote that already carries a live PP1 invoice was accepted in practice
+  // even if nobody flipped its status (Noarlunga CF-2026-0068 sat in draft
+  // with PP1 paid, so PP2 never generated — Mitchell, 2026-12-04).
+  const { data: allQuotes } = await supabase
     .from("quotes")
     .select("*")
     .eq("job_id", jobId)
-    .eq("quote_type", "progress")
-    .eq("status", "accepted");
-  if (!quotes || quotes.length === 0) {
+    .eq("quote_type", "progress");
+  const quotes = [] as NonNullable<typeof allQuotes>;
+  for (const q of allQuotes ?? []) {
+    if (q.status === "accepted") { quotes.push(q); continue; }
+    const { data: pp1 } = await supabase
+      .from("invoices")
+      .select("id")
+      .eq("quote_id", q.id)
+      .eq("invoice_type", "progress_pp1")
+      .not("status", "eq", "void")
+      .limit(1)
+      .maybeSingle();
+    if (pp1) {
+      quotes.push(q);
+    } else {
+      result.skipped.push({ quoteId: q.id, reason: `Quote ${q.ref} is ${q.status} — accept it (or raise PP1) and PP2 will generate` });
+    }
+  }
+  if (quotes.length === 0) {
+    if ((allQuotes ?? []).length === 0) {
+      result.skipped.push({ quoteId: "", reason: "No progress quote is linked to this job" });
+    }
+    await noteSkips(supabase, jobId, result);
     return result;
   }
 
@@ -217,5 +256,6 @@ export async function tryCreatePP2ForJob(
     }
   }
 
+  if (result.created.length === 0) await noteSkips(supabase, jobId, result);
   return result;
 }
