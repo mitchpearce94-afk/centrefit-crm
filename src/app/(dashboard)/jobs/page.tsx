@@ -81,8 +81,10 @@ export default async function JobsPage({
   // Statuses hidden from the Active view (the All tab shows everything).
   // Excluded in the query itself so the 100-row budget isn't burned on
   // completed jobs that would be discarded client-side (Mitchell 2026-08-17:
-  // completed jobs must not appear when searching within Active).
-  const HIDDEN_STATUSES = ["Complete", "Cancelled", "Invoice Sent"];
+  // completed jobs must not appear when searching within Active). "Final
+  // Invoice Sent" is NOT hidden — the job is still open for Sue's handovers
+  // (Mitchell 2026-12-04).
+  const HIDDEN_STATUSES = ["Complete", "Cancelled"];
   const hiddenStatusIds = (statusesResult.data ?? [])
     .filter((s: any) => HIDDEN_STATUSES.includes(s.name))
     .map((s: any) => s.id);

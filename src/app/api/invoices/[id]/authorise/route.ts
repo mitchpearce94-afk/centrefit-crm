@@ -63,9 +63,10 @@ export async function POST(
   }
 
   // Auto-transition the linked job:
-  //   - If the job is in "Ready to Invoice", any invoice authorisation marks
-  //     it Complete (invoice_sent rule). Covers PP2 finals, full invoices on
-  //     wrapped jobs, and variance invoices on completed work.
+  //   - If the job is in "Ready to Invoice", authorising the invoice moves it
+  //     to "Final Invoice Sent" (invoice_sent rule) — still open for Sue's
+  //     handovers, she completes it by hand. Covers PP2 finals, full invoices
+  //     on wrapped jobs, and variance invoices on completed work.
   //   - Otherwise PP1 / full invoices park the job at "Awaiting Invoice
   //     Payment" until the Xero webhook confirms payment.
   if (invoice.job_id) {

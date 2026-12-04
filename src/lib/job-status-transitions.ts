@@ -72,18 +72,14 @@ const AUTO_TRANSITIONS: Record<string, { from: string[]; to: string }> = {
     ],
     to: 'Ready to Invoice',
   },
-  // Any invoice raised on a Ready-to-Invoice job marks the job Complete.
-  // Payment tracking lives in Xero, not in the job board — there's no value
-  // in parking the job at a separate "Invoice Sent" interstitial.
+  // Raising / sending the final invoice on a Ready-to-Invoice job parks it at
+  // "Final Invoice Sent" (Mitchell 2026-12-04). The job stays OPEN on the
+  // board so Sue can do the handovers (docs, monitoring, app onboarding) and
+  // she moves it to Complete by hand when they're done. Payment never closes
+  // the job — Xero tracks that; the CRM tracks the handover.
   invoice_sent: {
     from: ['Ready to Invoice'],
-    to: 'Complete',
-  },
-  // Kept for historical jobs that landed on "Invoice Sent" before the rule
-  // change. New jobs skip "Invoice Sent" entirely.
-  payment_received: {
-    from: ['Invoice Sent'],
-    to: 'Complete',
+    to: 'Final Invoice Sent',
   },
 
   // PP1 / "full on acceptance" flow: authorising the invoice (not the final

@@ -21,7 +21,7 @@ export default async function PlansPage() {
   const { data: completionStatuses } = await supabase
     .from('statuses')
     .select('id, name')
-    .in('name', ['Complete', 'Cancelled', 'Invoice Sent', 'Closed']);
+    .in('name', ['Complete', 'Cancelled', 'Final Invoice Sent', 'Closed']);
   const completionIds = new Set((completionStatuses ?? []).map((s: any) => s.id));
 
   function countDevices(dc: any): number {

@@ -10,6 +10,7 @@ import {
 import { captureXeroRateLimit } from "@/lib/xero/rate-limit";
 import { logDocumentActivity } from "@/lib/activity/log";
 import { enqueueNotification } from "@/lib/notifications/enqueue";
+import { autoTransitionJobStatusServer } from "@/lib/job-status-transitions.server";
 
 /**
  * Email an invoice to the customer from accounts@centrefit.com.au.
@@ -37,7 +38,7 @@ export async function POST(
   const { data: invoice, error } = await supabase
     .from("invoices")
     .select(`
-      id, invoice_type, status, total, amount_due, due_date,
+      id, job_id, invoice_type, status, total, amount_due, due_date,
       xero_invoice_id, xero_invoice_number, xero_online_url,
       customer:customers(id, name, customer_contacts(name, email, is_primary))
     `)
@@ -144,6 +145,17 @@ export async function POST(
       await markXeroInvoiceSent(xeroCtx.client, xeroCtx.tenantId, invoice.xero_invoice_id);
     } catch (err) {
       console.error(`[invoice.send] couldn't set SentToContact in Xero for ${id}:`, err);
+    }
+  }
+
+  // Emailing the final invoice on a Ready-to-Invoice job parks it at "Final
+  // Invoice Sent" (Mitchell 2026-12-04). Usually authorise already did this;
+  // this covers invoices authorised earlier (or in Xero) and sent later.
+  if (invoice.job_id) {
+    try {
+      await autoTransitionJobStatusServer(invoice.job_id, "invoice_sent", supabase);
+    } catch (err) {
+      console.error(`[invoice.send] auto-transition failed for job ${invoice.job_id}:`, err);
     }
   }
 

@@ -13,6 +13,12 @@ const STATUS_NOTIFICATION_MAP: Record<string, { typeCode: string; title: (jobNum
     typeCode: "job.ready_to_invoice",
     title: (n) => `Job ${n} ready to invoice`,
   },
+  "Final Invoice Sent": {
+    // Sue's cue: the money side is done, handovers are now the only thing
+    // between this job and Complete (Mitchell 2026-12-04).
+    typeCode: "job.final_invoice_sent",
+    title: (n) => `Job ${n} final invoice sent — handovers to do`,
+  },
   "Complete": {
     typeCode: "job.complete",
     title: (n) => `Job ${n} completed`,

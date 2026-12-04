@@ -142,3 +142,23 @@ Mitchell, after the team's meetings on the Progress checklist (spreadsheet
   the sheet), opened from the site's Documentation tab → Checklists, or from
   the job's "Alarm panel tested" row. That row is now auto: complete / partial
   (n of 16) / pending, linking to the checklist. Ticks carry initials + date.
+
+## Addendum — Final Invoice Sent (Mitchell, 4 Dec 2026)
+
+"When we send off the final invoice, create a new job status Final Invoice
+Sent. The job is still open and Sue can do all the handovers before she
+completes it."
+
+**D13 — Sending the final invoice parks the job, it does not close it.** The
+`invoice_sent` rule now goes Ready to Invoice → **Final Invoice Sent** (fires
+on authorise and on the CRM email send). The status is `completion` phase but
+is NOT hidden from the Active jobs list, and stays on the status board. It
+replaces the legacy hidden "Invoice Sent" row (renamed, migration
+`20261204080000_final_invoice_sent_status.sql`).
+
+**D14 — Only a human completes the job.** PP2 / final payment in Xero no
+longer moves the job (the old `payment_received` rule is gone). Sue moves
+Final Invoice Sent → Complete once the Handover & close steps on the
+Progress tab are done. Notification `job.final_invoice_sent` (high, on by
+default) tells her it is her turn. The write-up gate treats Final Invoice
+Sent as already past the gate.

@@ -216,14 +216,14 @@ async function processInvoiceEvent(
     });
   }
 
-  // Only transition the job once, on the paid edge.
-  if (!wasPaid && nowPaid && invoice.job_id) {
-    // PP2 / final-payment path uses the existing `payment_received` rule
-    // (Invoice Sent → Complete). PP1 / full path uses the new `invoice_paid`
-    // rule (Awaiting Invoice Payment → Pending Schedule).
-    const action = invoice.invoice_type === "progress_pp2" ? "payment_received" : "invoice_paid";
+  // Only transition the job once, on the paid edge. PP1 / full path uses the
+  // `invoice_paid` rule (Awaiting Invoice Payment → Pending Schedule). A PP2
+  // / final payment does NOT move the job: it sits at "Final Invoice Sent"
+  // until Sue finishes the handovers and completes it by hand (Mitchell
+  // 2026-12-04). Payment tracking lives in Xero.
+  if (!wasPaid && nowPaid && invoice.job_id && invoice.invoice_type !== "progress_pp2") {
     try {
-      await autoTransitionJobStatusServer(invoice.job_id, action, supabase);
+      await autoTransitionJobStatusServer(invoice.job_id, "invoice_paid", supabase);
     } catch (err) {
       console.error(`[xero-webhook] auto-transition failed for job ${invoice.job_id}:`, err);
     }

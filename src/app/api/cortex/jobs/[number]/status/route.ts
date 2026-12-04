@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /** Statuses Mark's Cortex may set. Everything else stays a human decision in the CRM. */
-const ALLOWED = ["Ready to Invoice", "Complete", "No Charge", "In Progress", "Scheduled", "Follow Up", "On Hold"];
+const ALLOWED = ["Ready to Invoice", "Final Invoice Sent", "Complete", "No Charge", "In Progress", "Scheduled", "Follow Up", "On Hold"];
 
 /**
  * POST /api/cortex/jobs/CFA05256/status  { status, reason?, note? }
