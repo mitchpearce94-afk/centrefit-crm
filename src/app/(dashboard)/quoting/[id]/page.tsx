@@ -19,6 +19,9 @@ const STATUS_COLOURS: Record<string, string> = {
   sent: "#3b82f6",
   accepted: "#22c55e",
   declined: "#ef4444",
+  lost: "#ef4444",
+  superseded: "#a855f7",
+  expired: "#f59e0b",
 };
 
 export default async function QuoteDetailPage({
@@ -129,6 +132,11 @@ export default async function QuoteDetailPage({
             {quote.site_name && ` — ${quote.site_name}`}
             {quote.site_address && <span className="ml-2 text-xs">{quote.site_address}</span>}
           </p>
+          {quote.closed_reason && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              <span className="capitalize">{quote.status}</span>: {quote.closed_reason}
+            </p>
+          )}
         </div>
         <QuoteActions
           quoteId={quote.id}

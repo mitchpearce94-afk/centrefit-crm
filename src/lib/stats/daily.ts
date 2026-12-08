@@ -188,7 +188,11 @@ export async function buildDailyStats(supabase: SupabaseClient) {
   const qValue = (q: QuoteRow) => num(q.total_ex_gst);
   const qCustomer = (q: QuoteRow) => one(q.customer)?.name ?? q.client_name ?? null;
   const isExpired = (q: QuoteRow) =>
-    !!q.expires_at && Date.parse(q.expires_at) < now.getTime() && (q.status === "draft" || q.status === "sent");
+    q.status === "expired" ||
+    (!!q.expires_at && Date.parse(q.expires_at) < now.getTime() && (q.status === "draft" || q.status === "sent"));
+  // Last time the customer heard from us: the send, or the latest recorded
+  // follow-up (cron email or POST /api/cortex/quotes/{ref}/followup).
+  const lastTouch = (q: QuoteRow) => Math.max(q.sent_at ? Date.parse(q.sent_at) : 0, q.followup_sent_at ? Date.parse(q.followup_sent_at) : 0);
   const qSummary = (q: QuoteRow) => ({
     ref: q.ref,
     customer: qCustomer(q),
@@ -202,7 +206,7 @@ export async function buildDailyStats(supabase: SupabaseClient) {
     (q) => q.status === "accepted" && !!q.accepted_at && Date.parse(q.accepted_at) >= Date.parse(weekStartTs),
   );
   const followUps = quotes.filter(
-    (q) => q.status === "sent" && !!q.sent_at && Date.parse(q.sent_at) <= followupCutoffMs && !isExpired(q),
+    (q) => q.status === "sent" && !!q.sent_at && lastTouch(q) <= followupCutoffMs && !isExpired(q),
   );
   // Past expiry but never accepted/declined — dead weight, reported apart
   // from the follow-up list so it doesn't swamp it.

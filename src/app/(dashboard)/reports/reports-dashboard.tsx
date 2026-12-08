@@ -125,9 +125,10 @@ export function ReportsDashboard({
   }, [timeEntries]);
 
   // ── Quote conversion ──
-  const quoteSent = quotes.filter(q => q.status === "sent" || q.status === "accepted" || q.status === "declined").length;
+  // "lost" = declined by the customer without a reply (Cortex API); superseded quotes are revisions, not outcomes.
+  const quoteSent = quotes.filter(q => q.status === "sent" || q.status === "accepted" || q.status === "declined" || q.status === "lost").length;
   const quoteAccepted = quotes.filter(q => q.status === "accepted").length;
-  const quoteDeclined = quotes.filter(q => q.status === "declined").length;
+  const quoteDeclined = quotes.filter(q => q.status === "declined" || q.status === "lost").length;
   const quoteDraft = quotes.filter(q => q.status === "draft").length;
   const quoteConversion = quoteSent > 0 ? Math.round((quoteAccepted / quoteSent) * 100) : 0;
   const quoteTotalValue = quotes.filter(q => q.status === "accepted" && q.pricing_snapshot).reduce((sum, q) => sum + (q.pricing_snapshot?.totalExGST ?? 0), 0);

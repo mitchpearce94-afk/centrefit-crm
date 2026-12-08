@@ -48,20 +48,25 @@ export default async function QuotingPage({
   const now = new Date();
   const followupCutoffMs = now.getTime() - FOLLOWUP_AGE_DAYS * 86_400_000;
   const allQuotes = (quotes ?? []).map((q: any) => {
-    const isExpired = q.expires_at && new Date(q.expires_at) < now && (q.status === "draft" || q.status === "sent");
+    const isExpired = q.status === "expired" || (q.expires_at && new Date(q.expires_at) < now && (q.status === "draft" || q.status === "sent"));
     const hasInvoice = quoteIdsWithInvoices.has(q.id);
     const sentAtMs = q.sent_at ? new Date(q.sent_at).getTime() : null;
+    // A recorded follow-up (cron email or Cortex API) resets the 7-day clock.
+    const lastTouchMs = Math.max(sentAtMs ?? 0, q.followup_sent_at ? new Date(q.followup_sent_at).getTime() : 0);
     const needsFollowup =
       q.status === "sent" &&
       sentAtMs !== null &&
-      sentAtMs <= followupCutoffMs;
+      lastTouchMs <= followupCutoffMs;
 
     // Display status precedence:
     //   expired > invoiced (accepted + ≥1 non-void invoice) > raw status
+    //   "lost" and "superseded" (Cortex API closes) sit in the Declined tab.
     const displayStatus = isExpired
       ? "expired"
       : q.status === "accepted" && hasInvoice
       ? "invoiced"
+      : q.status === "lost" || q.status === "superseded"
+      ? "declined"
       : q.status;
 
     return {
