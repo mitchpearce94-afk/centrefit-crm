@@ -15,6 +15,7 @@ import { useToast } from "@/components/ui/toast";
 export interface InventoryItemRow {
   id: string;
   product_id: string;
+  bin_code: string;
   qty_on_hand: number | string;
   reorder_point: number | string | null;
   reorder_qty: number | string | null;
@@ -33,7 +34,9 @@ export interface MovementRow {
   delta: number | string;
   qty_after: number | string;
   reason: string;
+  source: string | null;
   job_id: string | null;
+  staff_id: string | null;
   note: string | null;
   created_at: string;
   staff: { display_name: string; initials: string } | null;
@@ -107,6 +110,7 @@ export function InventoryManager({
   const [adjusting, setAdjusting] = useState<InventoryItemRow | null>(null);
   const [allocating, setAllocating] = useState<InventoryItemRow | null>(null);
   const [editing, setEditing] = useState<InventoryItemRow | null>(null);
+  const [reporting, setReporting] = useState(false);
   // ?item=<id> (from a low-stock notification) opens that item's history.
   const [history, setHistory] = useState<InventoryItemRow | null>(() =>
     focusItemId ? items.find((i) => i.id === focusItemId) ?? null : null,
@@ -129,7 +133,7 @@ export function InventoryManager({
       .filter((it) => (filter === "attention" ? ["low", "out"].includes(stockStatus(it)) : true))
       .filter((it) =>
         !needle ||
-        [it.product?.name, it.product?.sku, it.product?.category, it.location].some((v) => v && v.toLowerCase().includes(needle)),
+        [it.product?.name, it.product?.sku, it.product?.category, it.location, it.bin_code].some((v) => v && v.toLowerCase().includes(needle)),
       )
       .sort((a, b) => {
         const rank = (s: StockStatus) => (s === "out" ? 0 : s === "low" ? 1 : 2);
@@ -153,15 +157,32 @@ export function InventoryManager({
             Stock on hand for tracked products. Marking a line <span className="text-foreground">In Stock</span> on procurement takes it from here.
           </p>
         </div>
-        {canManage && (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
-          >
-            + Track a product
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/stock" className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent transition-colors" title="Scan a bin's QR label to take or return stock">
+            Stock app
+          </Link>
+          <button type="button" onClick={() => setReporting(true)} className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent transition-colors" title="Who took what, when, for which job">
+            Movements report
           </button>
-        )}
+          <a
+            href={`/api/inventory/labels?ids=${visible.map((i) => i.id).join(",")}`}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+            title="QR labels for the bins listed below (Avery L7165, 8 per A4 sheet)"
+          >
+            Print labels{visible.length !== items.length ? ` (${visible.length})` : ""}
+          </a>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setAdding(true)}
+              className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              + Track a product
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Metrics */}
@@ -185,7 +206,7 @@ export function InventoryManager({
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search product, SKU, category or location…"
+          placeholder="Search product, SKU, bin code or location…"
           className={`${inputClass} max-w-md`}
         />
         {filter === "attention" && (
@@ -240,7 +261,8 @@ export function InventoryManager({
                       <div className="min-w-0">
                         <p className="font-medium text-foreground truncate">{it.product?.name ?? "Unknown product"}</p>
                         <p className="text-[11px] text-muted-foreground font-mono truncate">
-                          {it.product?.sku ?? "—"}
+                          <span className="rounded bg-amber-500/15 px-1 py-px text-amber-400">{it.bin_code}</span>
+                          {" · "}{it.product?.sku ?? "—"}
                           <span className="font-sans"> · {it.product?.category}</span>
                         </p>
                       </div>
@@ -290,6 +312,9 @@ export function InventoryManager({
                       <button type="button" onClick={() => setHistory(it)} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors">
                         History
                       </button>
+                      <a href={`/api/inventory/labels?ids=${it.id}&layout=single`} target="_blank" rel="noreferrer" className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors" title="QR label for this bin (single 100 × 70 mm)">
+                        Label
+                      </a>
                       {canManage && (
                         <button type="button" onClick={() => setEditing(it)} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors" title="Reorder point, location, alerts">
                           Settings
@@ -309,6 +334,7 @@ export function InventoryManager({
       {allocating && <AllocateModal item={allocating} jobs={jobs} onClose={() => setAllocating(null)} />}
       {editing && <SettingsModal item={editing} staff={staff} onClose={() => setEditing(null)} />}
       {history && <HistoryDrawer item={history} movements={movements.filter((m) => m.inventory_item_id === history.id)} onClose={() => setHistory(null)} />}
+      {reporting && <MovementsReport items={items} movements={movements} staff={staff} onClose={() => setReporting(false)} />}
     </div>
   );
 }
@@ -738,6 +764,7 @@ function SettingsModal({ item, staff, onClose }: { item: InventoryItemRow; staff
   const [reorderPoint, setReorderPoint] = useState(item.reorder_point == null ? "" : String(Number(item.reorder_point)));
   const [reorderQty, setReorderQty] = useState(item.reorder_qty == null ? "" : String(Number(item.reorder_qty)));
   const [location, setLocation] = useState(item.location ?? "");
+  const [binCode, setBinCode] = useState(item.bin_code);
   const [notes, setNotes] = useState(item.notes ?? "");
   const [alertStaffId, setAlertStaffId] = useState(item.alert_staff_id ?? "");
   const [saving, setSaving] = useState(false);
@@ -754,6 +781,7 @@ function SettingsModal({ item, staff, onClose }: { item: InventoryItemRow; staff
           reorder_point: reorderPoint.trim() === "" ? null : Number(reorderPoint),
           reorder_qty: reorderQty.trim() === "" ? null : Number(reorderQty),
           location: location.trim() || null,
+          bin_code: binCode.trim().toUpperCase(),
           notes: notes.trim() || null,
           alert_staff_id: alertStaffId || null,
         }),
@@ -800,10 +828,16 @@ function SettingsModal({ item, staff, onClose }: { item: InventoryItemRow; staff
             <input type="number" inputMode="decimal" min={1} step="1" value={reorderQty} onChange={(e) => setReorderQty(e.target.value)} placeholder="optional" className={`${inputClass} mt-1`} />
           </label>
         </div>
-        <label className="block">
-          <span className="text-xs font-medium text-muted-foreground">Location</span>
-          <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Shed, shelf B2" className={`${inputClass} mt-1`} />
-        </label>
+        <div className="grid grid-cols-[1fr_2fr] gap-3">
+          <label className="block">
+            <span className="text-xs font-medium text-muted-foreground">Bin code</span>
+            <input value={binCode} onChange={(e) => setBinCode(e.target.value)} className={`${inputClass} mt-1 font-mono uppercase`} title="Printed on the bin's QR label — reprint the label if you change it" />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium text-muted-foreground">Location</span>
+            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Shed, shelf B2" className={`${inputClass} mt-1`} />
+          </label>
+        </div>
         <label className="block">
           <span className="text-xs font-medium text-muted-foreground">Also alert</span>
           <select value={alertStaffId} onChange={(e) => setAlertStaffId(e.target.value)} className={`${inputClass} mt-1`}>
@@ -870,7 +904,7 @@ function HistoryDrawer({ item, movements, onClose }: { item: InventoryItemRow; m
                 </p>
                 {m.note && <p className="text-xs text-muted-foreground mt-0.5">{m.note}</p>}
                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {fmtDate(m.created_at)}{m.staff ? ` · ${m.staff.display_name}` : ""} · {Number(m.qty_after)} after
+                  {fmtDate(m.created_at)}{m.staff ? ` · ${m.staff.display_name}` : ""}{m.source === "scan" ? " · scanned" : ""} · {Number(m.qty_after)} after
                 </p>
               </div>
             </div>
@@ -878,6 +912,99 @@ function HistoryDrawer({ item, movements, onClose }: { item: InventoryItemRow; m
         })}
       </div>
       <p className="text-[10px] text-muted-foreground">Showing the most recent movements loaded with the page.</p>
+    </Modal>
+  );
+}
+
+/* ── Movements report (Sue, 5 Dec 2026): who took what, when, for which job.
+   Filters the movements loaded with the page; Export CSV runs the same filters
+   server-side over the full ledger (docs/inventory-CONTEXT.md D10). ── */
+function MovementsReport({ items, movements, staff, onClose }: { items: InventoryItemRow[]; movements: MovementRow[]; staff: StaffOpt[]; onClose: () => void }) {
+  const today = new Date();
+  const monthAgo = new Date(today.getTime() - 30 * 86400000);
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const [from, setFrom] = useState(iso(monthAgo));
+  const [to, setTo] = useState(iso(today));
+  const [who, setWho] = useState("");
+  const [reason, setReason] = useState("");
+  const [source, setSource] = useState("");
+  const [text, setText] = useState("");
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+
+  const rows = useMemo(() => {
+    const fromMs = from ? new Date(`${from}T00:00:00+10:00`).getTime() : -Infinity;
+    const toMs = to ? new Date(`${to}T23:59:59.999+10:00`).getTime() : Infinity;
+    const needle = text.trim().toLowerCase();
+    return movements.filter((m) => {
+      const t = new Date(m.created_at).getTime();
+      if (t < fromMs || t > toMs) return false;
+      if (who && m.staff_id !== who) return false;
+      if (reason === "out" && Number(m.delta) >= 0) return false;
+      if (reason === "in" && Number(m.delta) <= 0) return false;
+      if (reason && reason !== "out" && reason !== "in" && m.reason !== reason) return false;
+      if (source === "scan" && m.source !== "scan") return false;
+      if (needle) {
+        const it = itemById.get(m.inventory_item_id);
+        const hay = [it?.product?.name, it?.product?.sku, it?.bin_code, m.job?.number, m.note, m.staff?.display_name].filter(Boolean).join(" ").toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [movements, from, to, who, reason, source, text, itemById]);
+
+  const totals = useMemo(() => {
+    let out = 0, inn = 0;
+    for (const m of rows) { const d = Number(m.delta); if (d < 0) out += -d; else inn += d; }
+    return { out, inn };
+  }, [rows]);
+
+  const exportHref = `/api/inventory/movements/export?${new URLSearchParams({
+    ...(from ? { from } : {}), ...(to ? { to } : {}), ...(who ? { staff: who } : {}),
+    ...(reason && reason !== "out" && reason !== "in" ? { reason } : {}), ...(source ? { source } : {}),
+  }).toString()}`;
+
+  return (
+    <Modal title="Stock movements" subtitle="Who took what, when, and for which job" onClose={onClose} wide>
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+        <label className="block sm:col-span-1"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">From</span><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputClass} mt-1`} /></label>
+        <label className="block sm:col-span-1"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">To</span><input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${inputClass} mt-1`} /></label>
+        <label className="block sm:col-span-1"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">Who</span>
+          <select value={who} onChange={(e) => setWho(e.target.value)} className={`${inputClass} mt-1`}><option value="">Anyone</option>{staff.map((s) => <option key={s.id} value={s.id}>{s.display_name}</option>)}</select></label>
+        <label className="block sm:col-span-1"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">Type</span>
+          <select value={reason} onChange={(e) => setReason(e.target.value)} className={`${inputClass} mt-1`}>
+            <option value="">All</option><option value="out">Taken out</option><option value="in">Put in</option>
+            {Object.entries(REASON_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select></label>
+        <label className="block sm:col-span-1"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">Source</span>
+          <select value={source} onChange={(e) => setSource(e.target.value)} className={`${inputClass} mt-1`}><option value="">All</option><option value="scan">Phone scans</option></select></label>
+        <label className="block col-span-2 sm:col-span-1"><span className="text-[10px] uppercase tracking-wider text-muted-foreground">Search</span><input value={text} onChange={(e) => setText(e.target.value)} placeholder="job, SKU, bin, note" className={`${inputClass} mt-1`} /></label>
+      </div>
+      <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <span>{rows.length} movements · <span className="text-destructive">−{totals.out}</span> out · <span className="text-emerald-400">+{totals.inn}</span> in</span>
+        <a href={exportHref} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors">Export CSV (full ledger)</a>
+      </div>
+      <div className="max-h-[55dvh] overflow-y-auto rounded-md border border-border divide-y divide-border">
+        {rows.length === 0 && <p className="px-3 py-8 text-center text-xs text-muted-foreground">Nothing matches.</p>}
+        {rows.map((m) => {
+          const it = itemById.get(m.inventory_item_id);
+          const delta = Number(m.delta);
+          return (
+            <div key={m.id} className="flex items-start gap-3 px-3 py-2 text-sm">
+              <span className={`font-mono font-semibold w-12 shrink-0 text-right ${delta < 0 ? "text-destructive" : "text-emerald-400"}`}>{delta > 0 ? "+" : ""}{delta}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate">
+                  <span className="font-mono text-[11px] text-amber-400">{it?.bin_code ?? "—"}</span> {it?.product?.name ?? "Removed item"}
+                  {m.job_id && m.job?.number && <> · <Link href={`/jobs/${m.job_id}`} className="font-mono text-primary hover:underline">{m.job.number}</Link></>}
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  {fmtDate(m.created_at)} · <span className="text-foreground">{m.staff?.display_name ?? "System"}</span> · {REASON_LABEL[m.reason] ?? m.reason}{m.source === "scan" ? " · scanned" : ""}{m.note ? ` · ${m.note}` : ""}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-[10px] text-muted-foreground">On screen: the most recent movements loaded with the page. The CSV covers everything in the range.</p>
     </Modal>
   );
 }

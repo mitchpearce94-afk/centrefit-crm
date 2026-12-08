@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service";
 import { currentUserHasPermission } from "@/lib/auth/permissions";
 import { checkLowStock } from "@/lib/inventory/low-stock";
+import { stampLatestMovementSource } from "@/lib/inventory/allocate";
 
 const REASONS = new Set(["receive", "adjustment", "count", "return"]);
 
@@ -74,6 +75,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     p_note: body.note?.trim() || null,
   });
   if (mvErr) return NextResponse.json({ error: mvErr.message }, { status: 500 });
+  await stampLatestMovementSource(svc, id, user.id, "web");
 
   if (reason === "count") {
     await svc.from("inventory_items").update({ last_counted_at: new Date().toISOString() }).eq("id", id);

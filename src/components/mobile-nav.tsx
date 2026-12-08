@@ -48,6 +48,7 @@ const MORE_LINKS: NavItem[] = [
   { name: "Invoices", href: "/invoices", icon: InvoiceIcon, flag: "invoices.view" },
   { name: "Procurement", href: "/procurement", icon: TruckIcon, flag: "procurement.view" },
   { name: "Inventory", href: "/inventory", icon: BoxesIcon, flag: null, anyOf: ["inventory.view", "inventory.manage"] },
+  { name: "Stock scan", href: "/stock", icon: BoxesIcon, flag: "inventory.scan" },
   { name: "Plans", href: "/plans", icon: PlanIcon, flag: "plans.view" },
   { name: "Reports", href: "/reports", icon: BarChartIcon, flag: null, anyOf: ["reports.view_operational", "reports.view_financial"] },
   { name: "Vault", href: "/vault", icon: VaultIcon, flag: "vault.access" },

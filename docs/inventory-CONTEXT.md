@@ -31,9 +31,8 @@ Untracked products are a no-op. The trigger is the single source of truth so eve
 **D8 — Xero stays untracked.** Xero Items remain `isTrackedAsInventory: false`. This module is operational stock control, not accounting inventory. Flipping Xero changes COGS posting and is a separate finance decision.
 
 ## Not in scope (yet)
-- Multiple locations / bins (one `location` text per item for now).
+- Multiple bins per product (one bin code + one `location` text per item — D10).
 - Receive-to-stock from Xero POs (D5).
-- Barcode scanning on the Inventory page.
 - Stock valuation reports (cost × on hand) — trivial to add later from the ledger.
 
 ## Where things live
@@ -45,3 +44,15 @@ Untracked products are a no-op. The trigger is the single source of truth so eve
 - Procurement: `/api/procurement-items/[id]` PATCH returns the new on-hand so the "In Stock" click toasts "N left on hand".
 
 **D9 — Allocate from Inventory, bill on the next invoice (Mitchell, 2026-10-15).** Inventory → *Allocate* (needs `inventory.manage`) picks an open job + quantity and inserts a `job_procurement_items` row as `in_stock` with `allocated_from_stock = true` and `allocated_by`, so D4's trigger is still the only decrement path; the route then stamps the actor and "Allocated to CFA… from Inventory" on the ledger row. The job's invoice builder adds every un-invoiced allocation (`allocated_from_stock and invoiced_at is null`, status in_stock/received) as a material line at the product's sell price (folds into "Parts Used"), and `/api/procurement-items/mark-invoiced` sets `invoiced_at` + `invoice_id` on submit. Double-billing guard: if the job's quote already has that product pending/on order, the API answers 409 and the modal offers *fulfil the quoted line from stock* (row → in_stock, `invoiced_at` set, not billed again) or *add as an extra* (billed). Why: techs forget to log parts, stock left the cupboard unrecorded, invoices missed parts — Sue owns the moment stock leaves.
+
+**D10 — Bin QR codes + the Stock phone app (Sue's email, Sat 5 Dec 2026; built by Cortex 8 Dec, decisions Cortex's — flagged to Mitchell).** Sue: "each bin has a QR code linking back to inventory in the CRM… scan, choose add or subtract, number, what job it was taken for or returned from, send… sits on your phone or iPad… creates a report of who removed it… captured at time of invoicing… notify at the re-order count."
+- **Bin code per item.** `inventory_items.bin_code` (unique, case-insensitive; default `B-001`, `B-002`… from `inventory_bin_code_seq`; editable in Stock settings). The QR encodes `https://crm.centrefit.com.au/stock/<bin code>` so the phone's own camera app works too. Labels: `/api/inventory/labels?ids=…&layout=sheet|single` (Avery L7165 8-up A4, or one 100 × 70 mm per page for a label printer) — "Print labels" + per-row "Label" on the Inventory page.
+- **The app = `/stock`** (own manifest/icon, installs as "Stock"). Viewfinder decodes on-device (BarcodeDetector, else jsQR) → `/stock/<code>` → **Take out / Put back → how many → which job (today's jobs first, then search, or "no job") → Send**. Auth mirrors Receipts: MFA session OR paired-device cookie (`stock_devices`, `cf-stock-device`, generic `lib/auth/paired-device.ts`; Receipts' own module untouched). `/stock`, `/api/stock/move`, `/api/stock/lookup` are public paths in the middleware with auth inside; `/api/stock/pair` needs a real session.
+- **New permission `inventory.scan`** (admin, project_manager, field_staff by default; finance no). Techs can move stock from the phone without `inventory.manage`.
+- **What a scan does** (`/api/stock/move`, logic shared with the Allocate modal in `lib/inventory/allocate.ts`):
+  - take + job → the D9 allocation (job_procurement_items in_stock, `allocated_from_stock`) → trigger decrements → **bills on the job's next invoice**. Quote already has the part → the same fulfil / extra question as the web modal.
+  - put back + job → **unwinds un-invoiced allocations for that job + product first** (row qty reduced or deleted → trigger books `job_release`, so the invoice never bills it); any remainder is a `return` movement against the job.
+  - take + no job → `adjustment` down, note required ("what for"). Put back + no job → `receive`.
+  - Every movement carries the scanner's `staff_id` and `source = 'scan'` (new column; web page stamps `'web'`, trigger rows stay null = procurement).
+- **Report.** Inventory → "Movements report": who / type / source / date / text filters over the loaded ledger, totals in and out, and **Export CSV** (`/api/inventory/movements/export`, same filters, full ledger). Reorder alerts are D6 unchanged — scans call `checkLowStock` like every other path.
+- Sue's "it does not receive the item into a job": correct — a take lands on the job as **In Stock** (allocated from stock), never as a received purchase, and it is what the invoice builder picks up.

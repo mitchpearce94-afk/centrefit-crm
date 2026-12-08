@@ -30,6 +30,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     location?: string | null;
     notes?: string | null;
     alert_staff_id?: string | null;
+    bin_code?: string;
   };
   try {
     body = await req.json();
@@ -38,6 +39,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (body.bin_code !== undefined) {
+    // The code printed on the bin's QR label (D10). Short, letters/digits/dashes, unique (case-insensitive).
+    const v = String(body.bin_code).trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9-]{1,23}$/.test(v)) {
+      return NextResponse.json({ error: "Bin code: 2–24 letters, digits or dashes (e.g. B-012, A3)" }, { status: 400 });
+    }
+    update.bin_code = v;
+  }
   if (body.reorder_point !== undefined) {
     const v = body.reorder_point == null || body.reorder_point === ("" as unknown) ? null : Number(body.reorder_point);
     if (v != null && (!Number.isFinite(v) || v < 0)) return NextResponse.json({ error: "Reorder point must be 0 or more" }, { status: 400 });
@@ -59,6 +68,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .eq("id", id)
     .select("id, product_id")
     .single();
+  if (error?.code === "23505") return NextResponse.json({ error: "Another bin already has that code" }, { status: 409 });
   if (error || !item) return NextResponse.json({ error: error?.message ?? "Not found" }, { status: error ? 500 : 404 });
 
   // A lowered threshold may already be crossed; a raised one may clear the

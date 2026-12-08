@@ -27,7 +27,7 @@ export default async function InventoryPage({
       .order("updated_at", { ascending: false }),
     supabase
       .from("inventory_movements")
-      .select("id, inventory_item_id, delta, qty_after, reason, job_id, note, created_at, staff:staff(display_name, initials), job:jobs(number)")
+      .select("id, inventory_item_id, delta, qty_after, reason, source, job_id, staff_id, note, created_at, staff:staff(display_name, initials), job:jobs(number)")
       .order("created_at", { ascending: false })
       .limit(400),
     supabase
