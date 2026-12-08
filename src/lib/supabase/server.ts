@@ -37,7 +37,10 @@ export async function createClient() {
       process.env.SUPABASE_SERVICE_ROLE_KEY,
       { cookies: { getAll: () => [], setAll: () => {} } },
     );
-    const session = { access_token: "", refresh_token: "", expires_in: 3600, token_type: "bearer", user } as unknown as Session;
+    // supabase-js signs every PostgREST call with getSession().access_token, so
+    // the pseudo-session must carry the service key (an empty token would send
+    // "Bearer " and every table read would come back empty → "Staff only").
+    const session = { access_token: process.env.SUPABASE_SERVICE_ROLE_KEY, refresh_token: "", expires_in: 3600, token_type: "bearer", user } as unknown as Session;
     client.auth.getUser = (async () => ({ data: { user }, error: null })) as typeof client.auth.getUser;
     client.auth.getSession = (async () => ({ data: { session }, error: null })) as typeof client.auth.getSession;
     client.auth.mfa.getAuthenticatorAssuranceLevel = (async () => ({
