@@ -1,9 +1,25 @@
-# Cortex CRM API — `/api/cortex/*`
+# Cortex CRM API — `/api/cortex/*` + act-as-Mark on every `/api/*`
 
-For Mark's Cortex (Mitchell, 30 Sep 2026: "just give Mark access to whatever").
-Read jobs, quotes, customers, sites and staff; create, schedule and update jobs.
-Not available here, by standing rule: invoicing, pricing/cost data, deletes, the
-Finance section, Xero, GoCardless. Nothing here emails anyone.
+For Mark's Cortex. **Mitchell, 8 Dec 2026: "make it so he can do whatever the
+fuck he wants with it."** So, as of CRM commit after 7139d71 there are no
+standing exclusions left on the API side. Three layers, one token:
+
+1. **Purpose-built `/api/cortex/*` routes** (table below) — the convenient
+   shapes with the CRM's side effects (job notes, status transitions,
+   notifications) baked in.
+2. **Act as Mark on ANY `/api/*` route.** The same bearer token on any API
+   path (`/api/quotes/send`, `/api/quotes/{id}/duplicate`, `/api/jobs/{id}/…`,
+   `/api/invoices/…`, `/api/xero/…`, `/api/sites/{id}/owner` …) skips the
+   login/MFA session path and runs the route as Mark (service role, `auth.
+   getUser()` = Mark, `staff.id` == auth id so `created_by`/audit trails read
+   as him). Same code the browser hits — look in `src/app/api/**` for the
+   catalogue and body shapes. Customer-visible actions (send a quote, authorise
+   and send an invoice, charge GoCardless) are therefore reachable: Mark's
+   Cortex confirms with Mark first, as he said it would.
+3. **`POST /api/cortex/db`** — raw table access for anything with no route:
+   select / insert / update / upsert / delete / rpc on any public table,
+   service role. Update/delete need a `match`; every write is logged to
+   `cortex_api_log`.
 
 ## Auth
 `Authorization: Bearer <token>` — the same token Mark's Cortex already holds as
@@ -79,21 +95,48 @@ stays listed until written up **and** sent to invoice (`day N` is remembered in
 with an empty Work Completed log (DB trigger `jobs_writeup_gate`); "No Charge"
 is the close-out for free jobs.
 
-## Quotes — what the API may and may not do (8 Dec 2026)
+## Quotes (8 Dec 2026)
 Mark, 5 Dec 2026 ("I don't want to keep pestering you for small changes"): the
-quote endpoints above exist so his Cortex can re-parent a job, close a dead
-quote with a reason, spin a revision and log a chase without Mitchell. Kept
-out on purpose: **price changes, sending (quotes or emails), accepting,
-deletes, invoicing**. A revision is a draft until a human sends it from the
-CRM. Status values the API can write: `declined`, `lost` (no reply, treated
-as declined in the reports), `superseded` (replaced by a revision), `expired`
-(forced past its date). The quoting page files lost/superseded under
-Declined and raw `expired` under Expired; `closed_reason` shows on the quote.
+quote endpoints above exist so his Cortex can re-parent a job, close a quote
+with a reason, spin a revision and log a chase without Mitchell. Status values
+`/status` accepts: `draft`, `sent` ("Mark as Sent", no email), `accepted`,
+`declined`, `lost` (no reply, counted as declined in the reports),
+`superseded` (replaced by a revision), `expired`. The quoting page files
+lost/superseded under Declined and raw `expired` under Expired;
+`closed_reason` shows on the quote. A real send = `POST /api/quotes/send` as
+Mark (layer 2); line prices = `POST /api/cortex/db` update on
+`quote_line_items` (layer 3), or `/quoting/{id}/edit` in the browser.
 
-## Rails
-- Supabase service role, every select names its columns; quote money is the one
-  JSON path `pricing_snapshot->>totalExGST`. No procurement, supplier, cost,
-  finance-agent or vault tables are touched.
+### `POST /api/cortex/db`
+```json
+{ "op": "select", "table": "quotes", "columns": "id, ref, status, client_name", "match": { "job_id": "…" },
+  "filters": [["in", "status", ["draft", "sent"]], ["gte", "created_at", "2026-11-01"]], "order": "created_at.desc", "limit": 50 }
+{ "op": "update", "table": "quote_line_items", "match": { "id": "…" }, "values": { "sell_price": 189.00 } }
+{ "op": "insert", "table": "job_updates", "values": { "job_id": "…", "staff_id": "9cc99a5f-a23e-41bb-aa63-578023956f19", "content": "…" } }
+{ "op": "delete", "table": "quote_extras", "match": { "id": "…" } }
+{ "op": "rpc", "fn": "function_name", "args": { } }
+```
+`match` is equality per column (array = IN). Filter ops: eq, neq, gt, gte,
+lt, lte, like, ilike, is, in, not. Writes return the affected rows.
+Mark's staff/auth id is `9cc99a5f-a23e-41bb-aa63-578023956f19`.
+
+### Acting as Mark on other routes (examples)
+```
+POST /api/quotes/send            body as the Send modal posts it (see src/app/api/quotes/send/route.ts)
+POST /api/quotes/{id}/duplicate  → { id, ref }
+POST /api/jobs/{id}/assign-staff, /board-schedule, /progress …
+GET  /api/xero/contacts?q=        the bill-to picker's search
+```
+Routes that need a browser-only thing (file upload forms, the vault unlock)
+are the exception, not a rule.
+
+## Rails (what is left)
+- `/api/cortex/*` reads still shape sell-side fields; cost/margin come through
+  `/api/cortex/db` if Mark wants them — the token is his.
+- Writes outside the purpose-built routes are logged (`cortex_api_log`);
+  purpose-built routes leave job notes "via Cortex (Mark)".
+- A request carrying an `x-cortex-actor` header without the bearer is refused
+  (401) — the actor stamp is set only by the middleware.
 - Writes: inserts (jobs, job_staff, schedule_entries, job_updates, job_notes,
   quotes + their lines/extras on revise) and narrow updates — job status, job
   customer/site/reference/description/categories (PATCH), `customer_sites.

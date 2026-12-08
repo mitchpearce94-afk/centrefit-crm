@@ -108,6 +108,11 @@ const PUBLIC_PATH_PREFIXES = [
   // /api/snap/pair is deliberately NOT listed — pairing needs a full session.
   "/snap",
   "/api/receipts/snap",
+  // Stock app (bin QR scanning): same paired-device model as Receipts — see
+  // lib/inventory/stock-device.ts. /api/stock/pair is deliberately NOT listed.
+  "/stock",
+  "/api/stock/move",
+  "/api/stock/lookup",
 ];
 
 function isPublicPath(pathname: string): boolean {
@@ -125,7 +130,45 @@ function redirectToLogin(request: NextRequest, reason: "idle" | "expired" | null
   return res;
 }
 
+// ── Cortex "act as Mark" bridge (Mitchell, 8 Dec 2026: "make it so he can do
+// whatever the fuck he wants with it") ───────────────────────────────────────
+// An /api/* request carrying the Cortex bearer token skips the session path
+// and is stamped with the actor to run as; src/lib/supabase/server.ts turns
+// that stamp into a service-role client answering auth.getUser() as Mark, so
+// every existing route runs for his Cortex exactly as for him in the browser.
+// The stamp headers can only come from here: a request that arrives with one
+// but no valid bearer is refused outright.
+const CORTEX_ACTOR_HEADER = "x-cortex-actor";
+const CORTEX_ACTOR_EMAIL_HEADER = "x-cortex-actor-email";
+const CORTEX_ACTOR_ID = process.env.CORTEX_ACTOR_ID || "9cc99a5f-a23e-41bb-aa63-578023956f19"; // staff.id == auth user id — Mark Pearce
+const CORTEX_ACTOR_EMAIL = process.env.CORTEX_ACTOR_EMAIL || "mark@centrefit.com.au";
+
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+function cortexBearerOk(request: NextRequest): boolean {
+  const expected = process.env.CORTEX_API_TOKEN || process.env.STATS_READONLY_TOKEN;
+  if (!expected) return false;
+  const auth = request.headers.get("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  return !!token && safeEqual(token, expected);
+}
+
 export async function updateSession(request: NextRequest) {
+  const spoofed = request.headers.has(CORTEX_ACTOR_HEADER) || request.headers.has(CORTEX_ACTOR_EMAIL_HEADER);
+  const bearerOk = request.nextUrl.pathname.startsWith("/api/") && cortexBearerOk(request);
+  if (bearerOk) {
+    const h = new Headers(request.headers);
+    h.set(CORTEX_ACTOR_HEADER, CORTEX_ACTOR_ID);
+    h.set(CORTEX_ACTOR_EMAIL_HEADER, CORTEX_ACTOR_EMAIL);
+    return NextResponse.next({ request: { headers: h } });
+  }
+  if (spoofed) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(

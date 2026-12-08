@@ -7,8 +7,8 @@ import { enqueueNotification } from "@/lib/notifications/enqueue";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/** Statuses Mark's Cortex may set. Everything else stays a human decision in the CRM. */
-const ALLOWED = ["Ready to Invoice", "Final Invoice Sent", "Complete", "No Charge", "In Progress", "Scheduled", "Follow Up", "On Hold"];
+// Mitchell, 8 Dec 2026: no allow-list — any status that exists in `statuses`
+// can be set (the DB write-up gate still applies to Ready to Invoice / Complete).
 
 /**
  * POST /api/cortex/jobs/CFA05256/status  { status, reason?, note? }
@@ -30,10 +30,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ number: st
   const status = typeof b.status === "string" ? b.status.trim() : "";
   const reason = typeof b.reason === "string" ? b.reason.trim() : "";
   const note = typeof b.note === "string" ? b.note.trim() : "";
-  if (!ALLOWED.includes(status)) return bad(`status must be one of: ${ALLOWED.join(", ")}`);
+  if (!status) return bad("status required (a status name, e.g. Scheduled, Ready to Invoice)");
   if (status === "No Charge" && !reason) return bad("No Charge needs a reason (who decided, and why).");
   const targetId = await statusIdByName(db, status);
-  if (!targetId) return bad(`Status "${status}" missing`, 500);
+  if (!targetId) {
+    const { data: all } = await db.from("statuses").select("name").order("name");
+    return bad(`Unknown status "${status}". Known: ${(all ?? []).map((s) => s.name).join(", ")}`, 404);
+  }
   const from = one(job.status)?.name ?? "(none)";
   if (from === status) return ok({ changed: false, number, status });
 

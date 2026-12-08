@@ -32,9 +32,9 @@ export interface QuoteRow {
   customer: Rel<{ id: string; name: string; customer_contacts: Rel<{ name: string | null; email: string | null; is_primary: boolean | null }> }>;
 }
 
-/** Statuses the Cortex API may set. "accepted" and "sent" stay human actions in the CRM. */
-export const CLOSE_STATUSES = ["declined", "lost", "superseded", "expired"] as const;
-export type CloseStatus = (typeof CLOSE_STATUSES)[number];
+/** Every quote status the CRM knows; the Cortex API may set any of them (Mitchell, 8 Dec 2026). */
+export const QUOTE_STATUSES = ["draft", "sent", "accepted", "declined", "lost", "superseded", "expired"] as const;
+export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
 
 /** Past expiry and never answered = shown as expired everywhere in the CRM. */
 export function isExpiredQuote(q: { status: string; expires_at: string | null }, now = Date.now()): boolean {
