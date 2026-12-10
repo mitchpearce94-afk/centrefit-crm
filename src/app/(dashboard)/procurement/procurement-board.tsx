@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/toast";
+import type { ProcurementGateSetting } from "@/lib/procurement/payment-gate";
 
 export interface ReadyEntry {
   jobId: string;
@@ -41,12 +42,18 @@ function jobLabel(n: string | number | null): string {
 }
 
 export function ProcurementBoard({
+  gate,
+  canToggleGate = false,
   ready,
   needsWork,
   awaitingDelivery,
   complete,
   dismissed = [],
 }: {
+  /** Company-wide payment gate (billing_settings.procurement_payment_gate). */
+  gate: ProcurementGateSetting;
+  /** Only Mitchell — the gate is a money guard. */
+  canToggleGate?: boolean;
   ready: ReadyEntry[];
   needsWork: ActiveEntry[];
   awaitingDelivery: ActiveEntry[];
@@ -79,6 +86,33 @@ export function ProcurementBoard({
       )
     : complete;
 
+  // Company-wide payment gate switch (Mitchell only, 2026-12-10).
+  const [gateBusy, setGateBusy] = useState(false);
+  const [gateNote, setGateNote] = useState("");
+  async function setGate(enabled: boolean) {
+    setGateBusy(true);
+    try {
+      const res = await fetch("/api/procurement/payment-gate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled, note: gateNote }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(json.error ?? "Couldn't change the payment gate", "error");
+        return;
+      }
+      toast(enabled ? "Payment gate ON — jobs wait for payment again" : "Payment gate OFF — order before payment");
+      setGateNote("");
+      router.refresh();
+    } finally {
+      setGateBusy(false);
+    }
+  }
+  const gateChanged = gate.changedAt
+    ? new Date(gate.changedAt).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "Australia/Brisbane" })
+    : null;
+
   // Mark a job "no procurement needed" (or restore it). Used for labour-only
   // jobs that have nothing to order and would otherwise sit in Ready forever.
   async function setNoProcurement(jobId: string, value: boolean) {
@@ -99,6 +133,40 @@ export function ProcurementBoard({
 
   return (
     <div className="mt-6">
+      <div
+        className={
+          gate.enabled
+            ? "mb-4 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
+            : "mb-4 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100"
+        }
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-medium">{gate.enabled ? "Payment gate on" : "Payment gate off"}</span>
+          <span>
+            {gate.enabled
+              ? "— jobs enter procurement once the customer has paid (over $1,000 owing blocks; big progress jobs wait for PP1)."
+              : "— stock can be ordered before the customer pays, on every job."}
+            {gateChanged ? ` Changed ${gateChanged}${gate.changedBy ? ` by ${gate.changedBy}` : ""}${gate.note ? ` — ${gate.note}` : ""}.` : ""}
+          </span>
+        </div>
+        {canToggleGate && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <input
+              value={gateNote}
+              onChange={(e) => setGateNote(e.target.value)}
+              placeholder={gate.enabled ? "Why open it? (optional)" : "Why close it? (optional)"}
+              className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground"
+            />
+            <button
+              onClick={() => setGate(!gate.enabled)}
+              disabled={gateBusy}
+              className="rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground hover:bg-accent disabled:opacity-50"
+            >
+              {gateBusy ? "Saving…" : gate.enabled ? "Turn gate off — order before payment" : "Turn gate on — wait for payment"}
+            </button>
+          </div>
+        )}
+      </div>
       <div className="flex items-center gap-1 border-b border-border">
         <TabButton active={tab === "ready"} onClick={() => setTab("ready")}>
           Ready to start ({ready.length})
@@ -126,7 +194,13 @@ export function ProcurementBoard({
         {tab === "ready" && (
           <div className="space-y-4">
             {ready.length === 0 ? (
-              <Empty text="No jobs waiting to start. Full/service quotes and progress jobs under $1000 appear on acceptance; larger progress (PP1/PP2) jobs appear once PP1 is paid." />
+              <Empty
+                text={
+                  gate.enabled
+                    ? "No jobs waiting to start. Full/service quotes and progress jobs under $1000 appear on acceptance; larger progress (PP1/PP2) jobs appear once PP1 is paid."
+                    : "No jobs waiting to start. Every accepted quote appears here on acceptance — the payment gate is off."
+                }
+              />
             ) : (
               <div className="rounded-lg border border-border bg-card overflow-x-auto">
                 <table className="w-full text-xs">

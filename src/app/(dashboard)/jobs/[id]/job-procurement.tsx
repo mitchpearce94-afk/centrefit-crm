@@ -105,6 +105,7 @@ export function JobProcurement({
   siteName = null,
   gateWaiver = null,
   canWaiveGate = false,
+  gateOff = false,
 }: {
   jobId: string;
   items: ProcurementItem[];
@@ -116,6 +117,8 @@ export function JobProcurement({
   gateWaiver?: GateWaiver | null;
   /** Only Mitchell — the gate is a money guard (2026-10-20). */
   canWaiveGate?: boolean;
+  /** Company-wide gate switched off (2026-12-10): nothing waits for payment, so no per-job waiver is needed. */
+  gateOff?: boolean;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -157,7 +160,12 @@ export function JobProcurement({
     }
   }
 
-  const waiverPanel = (
+  const waiverPanel = gateOff ? (
+    <div className="mt-3 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100">
+      <span className="font-medium">Payment gate is off</span> company-wide — stock can be ordered before the invoice is paid.
+      {canWaiveGate ? " Turn it back on from the Procurement board." : ""}
+    </div>
+  ) : (
     <>
       {gateWaiver && (
         <div className="mt-3 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100">

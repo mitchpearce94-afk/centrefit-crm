@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { JobProcurement } from "../../jobs/[id]/job-procurement";
+import { procurementGateSetting } from "@/lib/procurement/payment-gate";
 
 export default async function ProcurementJobPage({
   params,
@@ -15,7 +16,7 @@ export default async function ProcurementJobPage({
   } = await supabase.auth.getUser();
   const canWaiveGate = user?.email?.toLowerCase() === "mitchell@centrefit.com.au";
 
-  const [jobResult, procurementResult, suppliersResult, quoteResult] = await Promise.all([
+  const [jobResult, procurementResult, suppliersResult, quoteResult, gate] = await Promise.all([
     supabase
       .from("jobs")
       .select(
@@ -44,6 +45,7 @@ export default async function ProcurementJobPage({
       .order("accepted_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
+    procurementGateSetting(supabase),
   ]);
 
   if (jobResult.error || !jobResult.data) notFound();
@@ -117,6 +119,7 @@ export default async function ProcurementJobPage({
               : null
           }
           canWaiveGate={canWaiveGate}
+          gateOff={!gate.enabled}
         />
       </div>
     </div>

@@ -15,8 +15,48 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * POST /api/jobs/[id]/procurement/waive-gate). A waived job passes
  * regardless of what's owing — e.g. PF Bundaberg paying PP1 next week but
  * the stock has to ship now.
+ *
+ * Company-wide switch (2026-12-10): billing_settings.procurement_payment_gate.
+ * Mitchell: "open up procurement so we can order without invoice payment" —
+ * with the switch OFF nothing is held for payment anywhere (entry gate here,
+ * PP1 hold on the procurement board). Owner-only toggle on the board
+ * (POST /api/procurement/payment-gate). Default in the schema is ON so a
+ * fresh database stays guarded.
  */
 export const PROCUREMENT_UNPAID_LIMIT = 1000;
+
+export interface ProcurementGateSetting {
+  enabled: boolean;
+  changedAt: string | null;
+  changedBy: string | null;
+  note: string | null;
+}
+
+/**
+ * The company-wide gate switch. Fails CLOSED (gate on) when the row can't be
+ * read — this is a money guard.
+ */
+export async function procurementGateSetting(supabase: SupabaseClient): Promise<ProcurementGateSetting> {
+  const { data, error } = await supabase
+    .from("billing_settings")
+    .select(
+      "procurement_payment_gate, procurement_payment_gate_changed_at, procurement_payment_gate_note, changed_by:staff!billing_settings_procurement_payment_gate_changed_by_fkey(display_name)",
+    )
+    .maybeSingle();
+  if (error || !data) return { enabled: true, changedAt: null, changedBy: null, note: null };
+  const row = data as unknown as {
+    procurement_payment_gate: boolean | null;
+    procurement_payment_gate_changed_at: string | null;
+    procurement_payment_gate_note: string | null;
+    changed_by: { display_name: string | null } | null;
+  };
+  return {
+    enabled: row.procurement_payment_gate !== false,
+    changedAt: row.procurement_payment_gate_changed_at,
+    changedBy: row.changed_by?.display_name ?? null,
+    note: row.procurement_payment_gate_note,
+  };
+}
 
 /**
  * Returns a human-readable block reason, or null when the job may enter
@@ -26,6 +66,9 @@ export async function procurementPaymentBlock(
   supabase: SupabaseClient,
   jobId: string,
 ): Promise<string | null> {
+  const setting = await procurementGateSetting(supabase);
+  if (!setting.enabled) return null;
+
   const { data: job, error: jobErr } = await supabase
     .from("jobs")
     .select("procurement_gate_waived_at")

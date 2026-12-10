@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { fetchAll } from "@/lib/supabase/fetch-all";
 import { ProcurementBoard, type ReadyEntry, type ActiveEntry } from "./procurement-board";
+import { procurementGateSetting } from "@/lib/procurement/payment-gate";
 
 type ItemRow = {
   job_id: string;
@@ -35,8 +36,12 @@ const STRAIGHT_THROUGH_UNDER = 1000;
 
 export default async function ProcurementIndexPage() {
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const canToggleGate = user?.email?.toLowerCase() === "mitchell@centrefit.com.au";
 
-  const [items, jobsRes, acceptedQuotesRes, paidPp1Res] = await Promise.all([
+  const [items, jobsRes, acceptedQuotesRes, paidPp1Res, gate] = await Promise.all([
     // Whole-table read — MUST page. A bare select stops at 1,000 rows without
     // error, which hid every line added after the cut (PF Bundaberg showed as
     // "Ready to start", PF Maroochydore as "Complete" — 2026-10-29).
@@ -61,6 +66,8 @@ export default async function ProcurementIndexPage() {
       .select("quote_id")
       .eq("invoice_type", "progress_pp1")
       .eq("status", "paid"),
+    // Company-wide switch (2026-12-10): OFF = nothing waits for payment.
+    procurementGateSetting(supabase),
   ]);
 
   const jobs = (jobsRes.data ?? []) as unknown as JobRow[];
@@ -171,7 +178,7 @@ export default async function ProcurementIndexPage() {
     }
 
     const isProgress = q.quote_type === "progress";
-    if (isProgress) {
+    if (isProgress && gate.enabled) {
       // Hold a progress job back for its PP1 deposit ONLY when we can confirm
       // it's a big job (total >= $1000). A small job (< $1000) OR one whose
       // snapshot total is missing/0 goes straight through — Mitchell 2026-06-30:
@@ -179,7 +186,8 @@ export default async function ProcurementIndexPage() {
       const total = Number(q.pricing_snapshot?.totalExGST ?? 0);
       const straightThrough = total < STRAIGHT_THROUGH_UNDER;
       // Mitchell can waive the gate per job (jobs.procurement_gate_waived_at,
-      // 2026-10-20) — a waived job is Ready even with PP1 outstanding.
+      // 2026-10-20) — a waived job is Ready even with PP1 outstanding. With the
+      // company-wide gate OFF (gate.enabled false) this whole block is skipped.
       const waived = !!jobsById.get(q.job_id)?.procurement_gate_waived_at;
       if (!straightThrough && !waived && !pp1PaidQuoteIds.has(q.id)) continue; // waiting on PP1
     }
@@ -248,6 +256,8 @@ export default async function ProcurementIndexPage() {
       </div>
 
       <ProcurementBoard
+        gate={gate}
+        canToggleGate={canToggleGate}
         ready={readyEntries}
         needsWork={needsWork}
         awaitingDelivery={awaitingDelivery}
