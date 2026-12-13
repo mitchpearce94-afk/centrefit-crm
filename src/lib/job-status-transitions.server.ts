@@ -65,12 +65,28 @@ export async function autoTransitionJobStatusServer(
     .single();
   if (!targetStatus) return null;
 
-  await supabase.from("jobs").update({ status_id: targetStatus.id }).eq("id", jobId);
+  const { error: updErr } = await supabase
+    .from("jobs")
+    .update({ status_id: targetStatus.id })
+    .eq("id", jobId);
+  if (updErr) {
+    // Usually the write-up gate (WRITEUP_REQUIRED). Leave a visible trail on
+    // the job instead of pretending it moved.
+    console.error(`[Auto-transition server] job ${jobId} → "${targetStatus.name}" refused:`, updErr.message);
+    const gate = /WRITEUP_REQUIRED/.test(updErr.message);
+    await supabase.from("job_notes").insert({
+      job_id: jobId,
+      content: gate
+        ? `Status stayed at "${currentStatus.name}" — the automatic move to "${targetStatus.name}" was refused because Work Completed is empty. Write the job up, then set the status by hand.`
+        : `Status stayed at "${currentStatus.name}" — the automatic move to "${targetStatus.name}" failed: ${updErr.message}`,
+      type: "system",
+    });
+    return null;
+  }
   await supabase.from("job_notes").insert({
     job_id: jobId,
     content: `Status auto-changed from "${currentStatus.name}" to "${targetStatus.name}"`,
     type: "system",
-    is_system: true,
   });
 
   if (targetStatus.name === "Ready to Invoice") {

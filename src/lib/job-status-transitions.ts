@@ -72,14 +72,41 @@ const AUTO_TRANSITIONS: Record<string, { from: string[]; to: string }> = {
     ],
     to: 'Ready to Invoice',
   },
-  // Raising / sending the final invoice on a Ready-to-Invoice job parks it at
-  // "Final Invoice Sent" (Mitchell 2026-12-04). The job stays OPEN on the
-  // board so Sue can do the handovers (docs, monitoring, app onboarding) and
-  // she moves it to Complete by hand when they're done. Payment never closes
-  // the job — Xero tracks that; the CRM tracks the handover.
+  // Final invoice on a PROGRESS-BILLED job (one with a PP1 / PP2): sending it
+  // parks the job at "Final Invoice Sent" (Mitchell 2026-12-04). The job stays
+  // OPEN on the board so Sue can do the handovers (docs, monitoring, app
+  // onboarding) and she moves it to Complete by hand when they're done.
+  // Payment never closes a progress job — Xero tracks that; the CRM tracks
+  // the handover. Only `pickInvoiceTransition` (lib/invoices/job-transition)
+  // fires this, and only for jobs that carry PP1/PP2 (Mitchell 2026-12-14).
   invoice_sent: {
-    from: ['Ready to Invoice'],
+    from: [
+      'Ready to Invoice',
+      'Scheduled', 'In Progress', 'Rough In', 'Fit Off', 'Equipment Build',
+      'IT Service Active', 'NBN Active',
+      'Follow Up', 'On Hold', 'Parts Dispatched', 'Parts Needed', 'Pending Tech',
+    ],
     to: 'Final Invoice Sent',
+  },
+  // Every OTHER invoice (ad-hoc job invoices, quote "full" invoices raised
+  // after the work): authorising / emailing it completes the job, from
+  // whatever status it was sitting at — Scheduled, In Progress, Assigned,
+  // Pending Schedule… (Mitchell 2026-12-14: "if she generated the invoice
+  // and sent it, it would auto send it to complete"). Only the closed
+  // statuses are excluded. The DB write-up gate still applies: with an empty
+  // Work Completed log the move is refused and a system note says so.
+  invoice_sent_complete: {
+    from: [
+      'Lead', 'Unassigned', 'Assigned',
+      'Design Phase', 'Plans sent to electrician', 'Awaiting Approval', 'Sub-Quote Needed',
+      'Quote Draft', 'Quote Sent', 'Quote Expired',
+      'Awaiting Invoice Payment', 'Pending Schedule', 'Scheduled',
+      'In Progress', 'Rough In', 'Fit Off', 'Equipment Build',
+      'IT Service Active', 'NBN Active',
+      'Follow Up', 'On Hold', 'Parts Dispatched', 'Parts Needed', 'Pending Tech',
+      'Ready to Invoice', 'Final Invoice Sent',
+    ],
+    to: 'Complete',
   },
 
   // PP1 / "full on acceptance" flow: authorising the invoice (not the final
@@ -142,15 +169,20 @@ export async function autoTransitionJobStatus(
 
   if (!targetStatus) return null;
 
-  // Update job status
-  await sb.from('jobs').update({ status_id: targetStatus.id }).eq('id', jobId);
+  // Update job status. The DB write-up gate (jobs_writeup_gate) can refuse a
+  // move to Ready to Invoice / Complete — report that instead of claiming the
+  // job moved.
+  const { error: updErr } = await sb.from('jobs').update({ status_id: targetStatus.id }).eq('id', jobId);
+  if (updErr) {
+    console.error(`[Auto-transition] Job ${jobId} → "${targetStatus.name}" refused:`, updErr.message);
+    return null;
+  }
 
   // Add system note
   await sb.from('job_notes').insert({
     job_id: jobId,
     content: `Status auto-changed from "${currentStatus.name}" to "${targetStatus.name}"`,
     type: 'system',
-    is_system: true,
   });
 
   if (targetStatus.name === 'Ready to Invoice') {

@@ -141,7 +141,6 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ number: s
     staff_id: mark?.id ?? null,
     content: `Job edited via Cortex (Mark): ${changes.join("; ")}${str("note") ? ` — ${str("note")}` : ""}`,
     type: "system",
-    is_system: true,
   });
 
   const full = await fetchJobByNumber(db, number);

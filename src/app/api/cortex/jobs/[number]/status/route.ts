@@ -54,7 +54,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ number: st
     staff_id: mark?.id ?? null,
     content: `Status changed from "${from}" to "${status}" via Cortex${status === "No Charge" ? ` — no charge: ${reason}` : ""}${note ? ` — ${note}` : ""}`,
     type: "system",
-    is_system: true,
   });
 
   const typeCode = status === "Ready to Invoice" ? "job.ready_to_invoice" : status === "Complete" ? "job.complete" : null;

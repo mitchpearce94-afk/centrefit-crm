@@ -67,7 +67,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ ref: strin
       staff_id: mark?.id ?? null,
       content: `Quote ${source.ref} revised as ${result.ref} via Cortex (Mark)${clientName ? ` for ${clientName}` : ""}${sourceStatus === "superseded" ? ` (${source.ref} superseded)` : ""}${why}`,
       type: "system",
-      is_system: true,
     });
   }
 

@@ -162,3 +162,35 @@ Final Invoice Sent → Complete once the Handover & close steps on the
 Progress tab are done. Notification `job.final_invoice_sent` (high, on by
 default) tells her it is her turn. The write-up gate treats Final Invoice
 Sent as already past the gate.
+
+## Addendum — Final Invoice Sent is for progress-billed jobs only (Mitchell, 14 Dec 2026)
+
+"Statuses don't seem to be working as normal since you added final invoice.
+That final invoice only needs to apply to jobs that have PP1 or PP2, and
+nothing else. Everything else needs to be as it was before. Sue: if a job was
+sitting there as Scheduled or any other status and she generated the invoice
+and sent it, it would auto send it to Complete — that needs to happen again."
+
+What broke: D13 pointed the `invoice_sent` rule at Final Invoice Sent for
+EVERY invoice raised on a Ready-to-Invoice job, so Sue's ad-hoc service
+invoices parked there too (CFA05305/05340/05369/05375 hand-moved to Complete
+on 14 Dec). Ad-hoc invoices on Assigned / Pending Schedule jobs had always
+gone to Awaiting Invoice Payment (CFA05376–05381), and one on an In Progress
+job (CFA05306) never moved at all.
+
+**D15 — The invoice decides the transition, in one place**
+(`src/lib/invoices/job-transition.server.ts`, used by both the authorise and
+the email-send routes):
+
+| Invoice | Job | Transition |
+|---|---|---|
+| PP1 | progress-billed | `invoice_authorised` → Awaiting Invoice Payment (paid → Pending Schedule, unchanged) |
+| PP2, or any other invoice on a job that has a PP1/PP2 | progress-billed | `invoice_sent` → **Final Invoice Sent** (D13/D14 still apply: Sue completes by hand) |
+| quote "full" invoice while the job is still pre-work | pay in full before work | `invoice_authorised` → Awaiting Invoice Payment (unchanged) |
+| everything else — ad-hoc job invoices, full invoices after the work | not progress-billed | `invoice_sent_complete` → **Complete**, from ANY open status (Scheduled, In Progress, Assigned, Pending Schedule, Ready to Invoice …) |
+
+**D16 — A refused move is written down, not pretended.** The write-up gate
+(14 Oct) still refuses Complete with an empty Work Completed log. Both
+transition helpers now check the update result; the server one leaves a
+system note on the job ("Status stayed at X — … Work Completed is empty")
+instead of a false "auto-changed" note.

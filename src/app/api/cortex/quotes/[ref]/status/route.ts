@@ -54,7 +54,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ ref: strin
       staff_id: mark?.id ?? null,
       content: `Quote ${quote.ref} marked ${status} via Cortex (Mark)${reason ? ` — ${reason}` : ""}`,
       type: "system",
-      is_system: true,
     });
     const action = status === "sent" ? "quote_sent" : status === "accepted" ? "quote_accepted" : status === "declined" || status === "lost" ? "quote_declined" : null;
     if (action) {
