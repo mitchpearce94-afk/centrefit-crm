@@ -117,3 +117,16 @@ printf '%s' "$TOKEN" | vercel env add STATS_READONLY_TOKEN production
 ```
 Redeploy (push + `vercel promote`), then update `CRM_STATS_TOKEN` in
 `~/.cortex/env` on the Mac mini.
+
+## GET /api/stats/schedule (added 17 Dec 2026, for Mitchell's Cortex Wall)
+
+Same bearer token and rails as `/api/stats/daily`. Query: `from=YYYY-MM-DD` (default today, Brisbane) and `days=1..31` (default 14). Returns every `schedule_entries` row whose date range touches the window:
+
+```json
+{ "generated_at": "…", "today": "2026-12-17", "from": "2026-12-17", "to": "2026-12-30", "days": 14, "count": 9,
+  "entries": [ { "id": "…", "type": "job | event | reminder", "date": "2026-12-18", "end_date": null, "start": "07:30", "end": "15:00",
+                 "title": "CFA05210 · Snap Fitness Goulburn", "job": { "number": "CFA05210", "reference": "…", "customer": "…", "site": "…", "status": "Scheduled" },
+                 "staff": { "name": "…", "initials": "AB", "colour": "#3b82f6" }, "notes": "…" } ] }
+```
+
+Times are the stored local HH:MM (no zone). No values, costs or contacts.
