@@ -84,7 +84,8 @@ export async function GET(req: NextRequest) {
       .select(
         "id, entry_type, title, schedule_date, end_date, start_time, end_time, notes, " +
           "job:jobs(number, reference, customer:customers(name), site:customer_sites(name), status:statuses(name)), " +
-          "staff:staff(display_name, initials, colour)",
+          // two FKs to staff (staff_id, created_by) — PostgREST needs the one we mean
+          "staff:staff!schedule_entries_staff_id_fkey(display_name, initials, colour)",
       )
       .lte("schedule_date", to)
       .or(`schedule_date.gte.${from},end_date.gte.${from}`)
