@@ -229,6 +229,7 @@ export async function buildDailyStats(supabase: SupabaseClient) {
     list.push(q);
     quotesByJob.set(q.job_id, list);
   }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Complete jobs no longer count as awaiting invoicing
   const hasAnyInvoice = (j: JobRow) =>
     invoicedByJob.has(j.id) || (quotesByJob.get(j.id) ?? []).some((q) => invoicedByQuote.has(q.id));
 
@@ -258,7 +259,7 @@ export async function buildDailyStats(supabase: SupabaseClient) {
   }
 
   const awaiting = jobs
-    .filter((j) => j.status_id === readyId || (j.status_id === completeId && !hasAnyInvoice(j)))
+    .filter((j) => j.status_id === readyId) // Mark (8 Dec 2026): Complete jobs are done, invoiced or not; only Ready to Invoice is awaiting invoicing
     .map((j) => {
       const v = awaitingValue(j);
       const lastUpdate = brisbaneDateISO(new Date(j.updated_at));

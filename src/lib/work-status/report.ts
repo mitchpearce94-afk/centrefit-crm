@@ -172,6 +172,7 @@ export async function buildWorkStatusReport(db: SupabaseClient, opts?: { now?: D
     const { data } = await db.from("invoices").select("quote_id, subtotal").neq("status", "void").in("quote_id", ids);
     for (const i of data ?? []) if (i.quote_id) invoicedQuoteSubtotal.set(i.quote_id, (invoicedQuoteSubtotal.get(i.quote_id) ?? 0) + Number(i.subtotal ?? 0));
   }
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept for the value columns; no longer gates the awaiting-invoicing list
   const hasInvoice = (j: JobRow) => invoiced.has(j.id) || (quoteByJob.get(j.id) ?? []).some((q) => invoicedQuoteSubtotal.has(q.id));
 
   const visitsByJob = new Map<string, VisitRow[]>();
@@ -250,7 +251,8 @@ export async function buildWorkStatusReport(db: SupabaseClient, opts?: { now?: D
       continue;
     }
 
-    if (j.status_id === readyId || (j.status_id === completeId && !hasInvoice(j))) {
+    // Mark (8 Dec 2026): a job marked Complete is finished business, invoiced or not. Only "Ready to Invoice" is waiting to be invoiced.
+    if (j.status_id === readyId) {
       sentToInvoice++;
       const readyDate = brisbaneDateISO(new Date(j.updated_at));
       const days = daysBetween(readyDate, today);
