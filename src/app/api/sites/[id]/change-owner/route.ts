@@ -71,8 +71,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const invoiceName = body.invoiceName?.trim() || null;
   if (site.xero_contact_id) {
     try {
+      // A contact shared with other sites (one entity, many clubs — e.g.
+      // Workspace 360) is not "the old owner's": never tag it as a former
+      // owner, just stop this site using it.
+      const { count: sharedWith } = await svc
+        .from("customer_sites")
+        .select("id", { count: "exact", head: true })
+        .eq("xero_contact_id", site.xero_contact_id)
+        .neq("id", siteId);
       const { client, conn } = await getAuthedClient();
-      const currentName = await getXeroContactName(client, conn.tenant_id, site.xero_contact_id);
+      const currentName = (sharedWith ?? 0) > 0 ? null : await getXeroContactName(client, conn.tenant_id, site.xero_contact_id);
       if (currentName) {
         const tag = ` (former owner: ${oldOwner?.name ?? "previous"})`;
         if (!currentName.endsWith(tag)) {

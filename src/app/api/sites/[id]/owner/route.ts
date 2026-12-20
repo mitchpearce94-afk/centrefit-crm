@@ -138,11 +138,28 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     xeroPatch.name = body.name; // legacy site-less contact is named after the owner
   }
 
+  // A contact shared by several sites (one billing entity running many clubs,
+  // e.g. Workspace 360) belongs to none of them — pushing this site's name /
+  // email onto it renames the entity for every other site. Happened 5 Nov
+  // 2026: Warralily's Owner save turned "Workspace 360" into "Snap Fitness
+  // Warralily" and five sites' invoices went out under that name.
+  let sharedWith = 0;
+  if (contactId && Object.keys(xeroPatch).length > 0) {
+    const { count } = await svc
+      .from("customer_sites")
+      .select("id", { count: "exact", head: true })
+      .eq("xero_contact_id", contactId)
+      .neq("id", siteId);
+    sharedWith = count ?? 0;
+  }
+
   let xero: { updated: string[] } | { skipped: string } | { error: string };
   if (!contactId) {
     xero = { skipped: "no Xero contact linked yet — it is created on the first invoice" };
   } else if (Object.keys(xeroPatch).length === 0) {
     xero = { skipped: "nothing Xero holds was changed" };
+  } else if (sharedWith > 0) {
+    xero = { skipped: `the linked Xero contact is shared by ${sharedWith} other site${sharedWith === 1 ? "" : "s"} — edit it in Xero, or link this site to its own contact` };
   } else {
     try {
       const { client, conn } = await getAuthedClient();
